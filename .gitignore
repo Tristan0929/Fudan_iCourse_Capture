@@ -54,3 +54,22 @@ db-viewer/
 # .github/
 # Shard inspection temp files
 _shard_inspect/
+
+.env
+data/cookies.json
+output/
+
+data/cookies_*.json
+
+# Local-only scripts, caches & secrets (never push to public repo)
+.env
+data/
+output/
+local_run.py
+local_viewer.py
+start.sh
+sherpa-onnx-*
+silero_vad.onnx
+
+.DS_Store
+.venv/

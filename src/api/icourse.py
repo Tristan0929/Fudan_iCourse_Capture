@@ -466,24 +466,27 @@ class ICourseClient:
 
         return payload
 
+    def _probe_stream_ok(self, signed_url: str) -> tuple[bool, int]:
+        """Fast Range probe to skip 404/broken CDN streams without logging secrets."""
+        headers = {"Range": "bytes=0-1", "User-Agent": config.USER_AGENT}
+        for attempt in range(2):
+            try:
+                req = (
+                    self.vpn.get_raw(signed_url, headers=headers, stream=True, timeout=12)
+                    if signed_url.startswith(config.WEBVPN_BASE)
+                    else self.vpn.get(signed_url, headers=headers, stream=True, timeout=12)
+                )
+                with req as resp:
+                    if resp.status_code in (200, 206):
+                        return True, resp.status_code
+                    return False, resp.status_code
+            except Exception:
+                if attempt == 0:
+                    time.sleep(1)
+        return False, -1
+
     def get_video_url(self, course_id: str, sub_id: str) -> str | None:
-        """Get a signed MP4 video URL for a specific lecture.
-
-        Cascades through URL sources, most- to least-preferred:
-          1. info.video_list[*].preview_url     — healthy lecture
-          2. info.playurl[*]                    — healthy alternate
-          3. info.content.playback.url          — review-gated (no extra call)
-          4. get-sub-detail content.playback.url — last resort
-          5. content.webp_path                   — derive MP4 from video cover
-
-        Sources 3 and 4 cover the school's pre-release review gate
-        (sub-info code 7001 "视频未到开放时间"), which scrubs top-level
-        video_list/playurl but leaves the URL in nested fields.  The
-        CDN itself does not enforce the gate, so a signed URL from
-        either source downloads successfully.
-
-        Returns a signed URL, or None if no source yields one.
-        """
+        """Get a verified signed MP4 video URL, probing multiple resolutions to avoid 404."""
         try:
             info = self.get_sub_info(course_id, sub_id)
         except (RequestException, RuntimeError) as e:
@@ -491,76 +494,74 @@ class ICourseClient:
                   f"({type(e).__name__}); falling back to sub-detail")
             info = {}
 
-        # Get server timestamp for signing
         now = info.get("now")
-        if isinstance(now, str):
+        if isinstance(now, str) and now.isdigit():
             now = int(now)
 
-        # Extract base video URL from playurl dict or video_list
-        base_url = None
+        candidates: list[str] = []
 
-        # Try video_list first (has preview_url without /0/ prefix)
-        video_list = info.get("video_list", {})
+        def _add(url: str | None) -> None:
+            if isinstance(url, str) and url.strip().startswith("http") and url not in candidates:
+                candidates.append(url.strip())
+
+        video_list = info.get("video_list")
         if isinstance(video_list, dict):
             for _, v in video_list.items():
                 if isinstance(v, dict):
-                    preview = v.get("preview_url")
-                    if preview and preview.endswith(".mp4"):
-                        base_url = preview
-                        break
+                    for key in ("preview_url", "play_url", "url"):
+                        u = v.get(key)
+                        if isinstance(u, str) and ".mp4" in u:
+                            _add(u)
 
-        # Fallback: try playurl dict (has /0/ prefix, may need stripping)
-        if not base_url:
-            playurl = info.get("playurl", {})
-            if isinstance(playurl, dict):
-                for k, v in playurl.items():
-                    if k == "now":
-                        continue
-                    if isinstance(v, str) and v.endswith(".mp4"):
-                        base_url = v
-                        break
+        playurl = info.get("playurl")
+        if isinstance(playurl, dict):
+            for k, v in playurl.items():
+                if k != "now" and isinstance(v, str) and ".mp4" in v:
+                    _add(v)
 
-        # Review-gate fallback: nested content.playback.url is preserved
-        # even when code == 7001 scrubs the top-level fields above.
-        if not base_url:
-            playback = (info.get("content") or {}).get("playback") or {}
-            nested = playback.get("url")
-            if isinstance(nested, str) and nested.endswith(".mp4"):
-                base_url = nested
-                if not now:
-                    content_now = (info.get("content") or {}).get("now")
-                    if isinstance(content_now, (int, str)):
-                        now = int(content_now)
+        playback = (info.get("content") or {}).get("playback") or {}
+        if isinstance(playback.get("url"), str) and ".mp4" in playback["url"]:
+            _add(playback["url"])
+            if not now:
+                content_now = (info.get("content") or {}).get("now")
+                if isinstance(content_now, (int, str)) and str(content_now).isdigit():
+                    now = int(content_now)
 
-        # Look for a direct URL in get-sub-detail before deriving one.
         detail = {}
-        if not base_url:
-            try:
-                detail = self.get_sub_detail(course_id, sub_id)
-                content = detail.get("content", {})
-                playback = content.get("playback", {})
-                if playback and playback.get("url"):
-                    base_url = playback["url"]
-            except (RequestException, RuntimeError):
-                pass
+        try:
+            detail = self.get_sub_detail(course_id, sub_id)
+            d_url = ((detail.get("content") or {}).get("playback") or {}).get("url")
+            if isinstance(d_url, str) and ".mp4" in d_url:
+                _add(d_url)
+        except (RequestException, RuntimeError):
+            pass
 
-        if not base_url:
-            for source in (info, detail):
-                poster = (source.get("content") or {}).get("webp_path")
-                if (isinstance(poster, str) and "/Pic/" in poster
-                        and poster.endswith("_500k.webp")):
-                    base_url = poster.replace("/Pic/", "/", 1).removesuffix(
-                        "_500k.webp"
-                    ) + "_1920_1080.mp4"
-                    print(f"    Video source resolved from alternate metadata for {sub_id}")
-                    break
+        for source in (info, detail):
+            poster = (source.get("content") or {}).get("webp_path")
+            if isinstance(poster, str) and "/Pic/" in poster and poster.endswith("_500k.webp"):
+                prefix = poster.replace("/Pic/", "/", 1).removesuffix("_500k.webp")
+                for suffix in ("_1920_1080.mp4", "_1280_720.mp4", "_960_540.mp4", "_640_360.mp4", ".mp4"):
+                    _add(prefix + suffix)
 
-        if not base_url:
-            print(f"    No video URL found for {sub_id} (tried video_list, "
-                  f"playurl, content.playback, sub_detail, video cover)")
+        for u in list(candidates):
+            if u.endswith("_1920_1080.mp4"):
+                _add(u.removesuffix("_1920_1080.mp4") + "_1280_720.mp4")
+
+        if not candidates:
+            print(f"    No video URL found for {sub_id}")
             return None
 
-        return self.sign_video_url(base_url, now=now)
+        for idx, base_url in enumerate(candidates, 1):
+            signed = self.sign_video_url(base_url, now=now)
+            ok, status = self._probe_stream_ok(signed)
+            if ok:
+                if idx > 1:
+                    print(f"    [Probe] Hit fallback stream (#{idx}, HTTP {status}): ...{base_url[-38:]}")
+                return signed
+            print(f"    [Probe] Skip broken stream (#{idx}, HTTP {status}): ...{base_url[-38:]}")
+
+        print(f"    [Probe] All {len(candidates)} candidate streams failed for {sub_id}")
+        return None
 
     def get_stream_params(self, video_url: str) -> tuple[str, str]:
         """Get WebVPN URL and HTTP headers for direct streaming (e.g., ffmpeg).

@@ -231,16 +231,13 @@ def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,
 
 def _crawl_semester_catalog(client: ICourseClient, db: Database,
                             reporter: Reporter) -> None:
-    """Discover semesters on every run and fetch catalogs for new terms.
+    """Discover semesters and incrementally sync new or updated terms."""
+    import sqlite3
 
-    Compare API term names with the names stored in ``all_courses``.
-    Only terms with a successfully fetched catalog are considered known,
-    so empty or failed fetches are retried on the next run.
-    """
     reporter.info("Discovering available semesters from API...")
     try:
         _check_session(client)
-        terms = client.discover_terms()
+        terms = client.discover_terms(code_min=10, code_max=45)
     except Exception as e:
         reporter.crawl_courses_failed("discovery", e)
         return
@@ -252,13 +249,32 @@ def _crawl_semester_catalog(client: ICourseClient, db: Database,
     reporter.info(f"Found {len(terms)} semester(s): "
                   f"{', '.join(t['name'] for t in terms)}")
 
-    known_terms = db.list_catalog_terms()
-    new_terms = [term for term in terms if term["name"] not in known_terms]
-    if not new_terms:
-        reporter.info("Skipping catalog crawl (no new semesters).")
+    # Count existing courses per term in DB to skip unchanged terms
+    db_counts: dict[str, int] = {}
+    try:
+        conn = sqlite3.connect(config.DB_PATH)
+        for row in conn.execute("SELECT term, COUNT(*) FROM all_courses GROUP BY term"):
+            db_counts[str(row[0])] = int(row[1])
+        conn.close()
+    except Exception:
+        pass
+
+    latest_names = {t["name"] for t in terms[:2]}
+    targets = []
+    for term in terms:
+        name = term["name"]
+        expected = int(term.get("count") or 0)
+        cur_cnt = db_counts.get(name, 0)
+        if cur_cnt == 0:
+            targets.append(term)
+        elif name in latest_names and abs(expected - cur_cnt) > 5:
+            targets.append(term)
+
+    if not targets:
+        reporter.info("Skipping catalog crawl (all terms up to date).")
         return
 
-    for term_info in new_terms:
+    for term_info in targets:
         code = term_info["code"]
         name = term_info["name"]
         expected = term_info["count"]
@@ -266,30 +282,17 @@ def _crawl_semester_catalog(client: ICourseClient, db: Database,
         t0 = time.time()
         try:
             _check_session(client)
-            rows = client.list_semester_courses(code)
+            rows = client.list_semester_courses(code, per_page=200)
             if not rows:
-                reporter.info(f"  Term {name}: API returned 0 courses, skipping.")
+                reporter.info(f"  Term {name} returned 0 courses, skipping.")
                 continue
-            if len(rows) < expected:
-                reporter.info(
-                    f"  Term {name}: fetched {len(rows)} of {expected} courses, "
-                    "deferring catalog update until the next run."
-                )
-                continue
-            # Pass the human-readable term name (not the API code) to the
-            # DB so the frontend displays "2025-20262" instead of "25".
             deleted, upserted = db.upsert_all_courses_for_term(name, rows)
-            reporter.crawl_courses_done(
-                name, len(rows), deleted, upserted, time.time() - t0,
+            reporter.info(
+                f"  Synced term {name}: {len(rows)} courses "
+                f"(expected ~{expected}, +{upserted}/-{deleted}) in {time.time() - t0:.1f}s"
             )
         except Exception as e:
             reporter.crawl_courses_failed(name, e)
-            continue
-        reporter.info(f"  ({code}) → {expected} API courses, "
-                      f"{len(rows)} fetched")
-
-    reporter.info("Semester catalog crawl complete.")
-
 
 def run():
     """Single execution of the full pipeline."""

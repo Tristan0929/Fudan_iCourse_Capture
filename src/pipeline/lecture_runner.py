@@ -123,12 +123,24 @@ class LectureRunner:
             existing, course_id, sub_id,
         )
         if transcript is None:
-            # _get_transcript already logged + persisted the skip reason.
-            # Still drain the PPT handle: with defer_ocr the OCR jobs are
-            # only submitted at drain() time, so skipping it would leave
-            # the pages 'pending' forever and force the retry run to redo
-            # download + dedup from scratch.
             ppt_handle.drain()
+            kept_pages = self._db.get_done_ppt_pages(sub_id)
+            if kept_pages:
+                self._reporter.info(
+                    f"    [PPT fallback] Video & official transcript unavailable; "
+                    f"summarizing from {len(kept_pages)} PPT pages..."
+                )
+                placeholder = (
+                    "（本节课录播视频与官方字幕均不可用，以下请严格依据下方提取到的课堂 PPT 文本内容，"
+                    "整理出条理清晰的复习笔记，切勿编造未出现的内容。）"
+                )
+                summary = self._summarize(sub_id, course_title, placeholder, None)
+                if summary:
+                    self._db.mark_processed(sub_id)
+                    self._db.clear_error(sub_id)
+                    elapsed = time.time() - t_start
+                    self._reporter.lecture_done(course_title, sub_title, elapsed)
+                    return summary
             return None
 
         # ── Phase E — drain remaining OCR work ─────────────────────────
@@ -288,7 +300,7 @@ class LectureRunner:
                 self._reporter.info(
                     "    No video URL, trying official transcript."
                 )
-                official = self._try_official_transcript(sub_id)
+                official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
                 if official is not None:
                     return official
             # AudioDownloader returns None when get_video_url() returned
@@ -335,6 +347,30 @@ class LectureRunner:
 
         self._db.update_transcript(sub_id, transcript)
         return transcript, segments
+
+    def _try_relaxed_official(
+            self, sub_id: str) -> tuple[str, list[dict]] | None:
+        """Relaxed official transcript fallback when video is unavailable."""
+        try:
+            segments = self._client.get_transcript_segments(sub_id)
+            if not segments:
+                return None
+            transcript = " ".join(s["text"] for s in segments if s.get("text"))
+            if not transcript.strip():
+                return None
+            self._reporter.info(
+                f"    [Fallback] Using relaxed official transcript "
+                f"({len(transcript)} chars, {len(segments)} segments)"
+            )
+            self._db.update_transcript(sub_id, transcript)
+            self._release_audio(sub_id)
+            return transcript, segments
+        except Exception as e:
+            self._reporter.info(
+                f"    [Fallback] Relaxed official transcript failed: "
+                f"{type(e).__name__}: {e}"
+            )
+            return None
 
     def _try_official_transcript(
             self, sub_id: str) -> tuple[str, list[dict]] | None:

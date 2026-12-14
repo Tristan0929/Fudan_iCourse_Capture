@@ -199,7 +199,7 @@ class Reporter:
             return
         done, total, rate, _is_final = emit_payload
         bar = self._bar(done, total)
-        _rm = _resource_meter("io")
+        _rm = _resource_meter('io')
         print(f"    [Images {sub_id}] {bar} {done}/{total} "
               f"({rate:.1f} pic/s){_rm}", flush=True)
 
@@ -259,7 +259,7 @@ class Reporter:
             return
         done, total, rate, _is_final = emit_payload
         bar = self._bar(done, total)
-        _rm = _resource_meter("cpu")
+        _rm = _resource_meter('cpu')
         print(f"    [OCR {sub_id}] {bar} {done}/{total} "
               f"({rate:.2f} page/s){_rm}", flush=True)
 

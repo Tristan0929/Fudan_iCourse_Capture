@@ -7,6 +7,11 @@ on:
         description: "Comma-separated course IDs to process (e.g. 30004,30005)"
         required: true
         type: string
+      sub_ids:
+        description: "Optional comma-separated lecture sub_id(s) to process (leave empty for all unprocessed lectures)"
+        required: false
+        default: ""
+        type: string
       use_official_transcript:
         description: "Use official iCourse transcripts instead of ASR"
         required: false
@@ -180,6 +185,7 @@ jobs:
           # vars named by config.MODEL_PROVIDERS (api_key_env /
           # base_url_env), so user-defined providers with custom env-var
           # names work without editing this workflow.
+          SUB_IDS: ${{ inputs.sub_ids }}
           SECRETS_CONTEXT: ${{ toJSON(secrets) }}
         run: |
           eval "$(python scripts/provider_env.py)"

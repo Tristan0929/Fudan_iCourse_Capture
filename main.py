@@ -83,6 +83,10 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
             course_title = detail["title"]
             teacher = detail["teacher"]
             lectures = detail["lectures"]
+            _filter_sids = {s.strip() for s in os.environ.get("SUB_IDS", "").split(",") if s.strip()}
+            if _filter_sids:
+                lectures = [l for l in lectures if str(l.get("sub_id", "")) in _filter_sids]
+                reporter.info(f"  [Filter] Selected {len(lectures)} lecture(s) matching SUB_IDS")
             playback_count = sum(1 for l in lectures if l.get("has_playback"))
             reporter.course_header(
                 course_id, course_title, teacher,

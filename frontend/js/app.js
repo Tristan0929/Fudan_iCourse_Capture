@@ -261,7 +261,7 @@ document.addEventListener("alpine:init", () => {
     setup: { token: "", stuid: "", uispsw: "" },
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
-    exportDialogOpen: false, exportSelection: {}, exportingPdf: false,
+    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
@@ -557,37 +557,94 @@ document.addEventListener("alpine:init", () => {
           return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c];
         });
       };
-      var title = this.currentCourse?.title || "课程摘要";
-      var teacher = this.currentCourse?.teacher || "";
-      var tocItems = [];
-      var sectionsHtml = selected.map(function (lec, idx) {
-        var lecId = "lec-" + (idx + 1);
-        var lecTitle = (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
-        tocItems.push({ level: 1, id: lecId, text: (idx + 1) + ". " + lecTitle });
 
-        var tmp = document.createElement("div");
-        tmp.innerHTML = ICS.render.renderMarkdown(lec.summary || "");
-        var subIdx = 0;
-        tmp.querySelectorAll("h1, h2, h3").forEach(function (h) {
-          subIdx += 1;
-          var hid = lecId + "-h-" + subIdx;
-          h.id = hid;
-          var lv = h.tagName === "H3" ? 3 : 2;
-          tocItems.push({ level: lv, id: hid, text: h.textContent.trim() });
+      var courseTitle = this.currentCourse?.title || "课程摘要";
+      var layout = this.pdfLayout || "portrait-73";
+      var pattern = this.pdfPattern || "dots";
+      var isLandscape = layout === "landscape-6535";
+      var isMulti = selected.length > 1;
+      var docTitle = isMulti
+        ? (courseTitle + "_期末合订笔记")
+        : ((selected[0].date ? selected[0].date + "_" : "") + (selected[0].sub_title || courseTitle));
+
+      // 自动识别【课程事项提醒】并渲染成高亮提示卡片
+      var enhanceNoticeCard = function (container) {
+        var children = Array.from(container.children);
+        for (var i = 0; i < children.length; i++) {
+          var el = children[i];
+          var text = (el.textContent || "").trim();
+          if (text.includes("课程事项提醒")) {
+            if (/^H[1-5]$/.test(el.tagName)) {
+              var card = document.createElement("div");
+              card.className = "notice-card";
+              el.parentNode.insertBefore(card, el);
+              card.appendChild(el);
+              var next = card.nextElementSibling;
+              while (next && !/^H[1-4]$/.test(next.tagName) && next.tagName !== "HR") {
+                var toMove = next;
+                next = next.nextElementSibling;
+                card.appendChild(toMove);
+              }
+              break;
+            } else if (el.tagName === "P" || el.tagName === "BLOCKQUOTE") {
+              var card2 = document.createElement("div");
+              card2.className = "notice-card";
+              el.parentNode.insertBefore(card2, el);
+              card2.appendChild(el);
+              if (card2.nextElementSibling && (card2.nextElementSibling.tagName === "UL" || card2.nextElementSibling.tagName === "OL")) {
+                card2.appendChild(card2.nextElementSibling);
+              }
+              break;
+            }
+          }
+        }
+      };
+
+      // 自动提取各级标题生成紧凑双栏「本节知识脉络」
+      var buildTocHtml = function (bodyEl) {
+        var headings = Array.from(bodyEl.querySelectorAll("h2, h3, h4")).filter(function (h) {
+          return !h.closest(".notice-card");
         });
-        return '<section class="lecture-section">' +
-          '<h1 id="' + lecId + '" class="lecture-title">' + esc(lecTitle) + '</h1>' +
-          '<div class="lecture-body">' + tmp.innerHTML + '</div>' +
-          '</section>';
-      }).join("");
+        if (headings.length < 2) return "";
+        var items = headings.map(function (h) {
+          var isMajor = (h.tagName === "H2" || h.tagName === "H3");
+          var cls = isMajor ? "toc-h3" : "toc-h4";
+          var prefix = isMajor ? "▪ " : "· ";
+          return '<li class="' + cls + '">' + esc(prefix + h.textContent.trim()) + "</li>";
+        }).join("");
+        return '<div class="print-toc"><div class="print-toc-title">本节知识脉络</div><ul class="print-toc-list">' + items + "</ul></div>";
+      };
 
-      var tocHtml = tocItems.map(function (item) {
-        var cls = item.level === 1 ? "toc-l1" : (item.level === 2 ? "toc-l2" : "toc-l3");
-        return '<li class="' + cls + '"><a href="#' + item.id + '">' + esc(item.text) + '</a></li>';
+      var sectionsHtml = selected.map(function (lec, idx) {
+        var mdText = String(lec.summary || "").replace(/(\$\$[\s\S]+?\$\$|\$[^\n$]+?\$)/g, function (m) {
+          return m.replace(/(\\[,;:!])\s*\^/g, "$1{}^");
+        });
+        var bodyEl = document.createElement("div");
+        bodyEl.className = "markdown-body";
+        bodyEl.innerHTML = ICS.render.renderMarkdown(mdText);
+        enhanceNoticeCard(bodyEl);
+
+        var tocHtml = buildTocHtml(bodyEl);
+        var seqLabel = isMulti ? ("第 " + (idx + 1) + " / " + selected.length + " 讲  ·  ") : "";
+        var dateLabel = lec.date ? ("上课日期：" + lec.date) : "";
+        return '<section class="print-lesson">' +
+          '<div class="print-header">' +
+            '<div class="print-course-tag">' + esc(courseTitle) + '</div>' +
+            '<h1 class="print-title">' + esc(lec.sub_title || "Untitled") + '</h1>' +
+            '<div class="print-meta">' + esc(seqLabel + dateLabel) + '</div>' +
+          '</div>' +
+          tocHtml +
+          bodyEl.outerHTML +
+        '</section>';
       }).join("");
 
       var katexTags = Array.from(document.querySelectorAll('link[href*="katex"], script[src*="katex"]'))
         .map(function (el) { return el.outerHTML; }).join("\n");
+
+      var overlayClass = layout === "none" ? "" : ("active layout-" + layout + " pattern-" + pattern);
+      var pageCss = "@page { size: A4 " + (isLandscape ? "landscape" : "portrait") + "; " +
+        "margin: " + (isLandscape ? "14mm 14mm 14mm 16mm" : "16mm 14mm 16mm 16mm") + "; " +
+        '@bottom-center { content: counter(page) " / " counter(pages); font-size: 8.5pt; color: #64748b; } }';
 
       var printWin = window.open("", "_blank");
       if (!printWin) {
@@ -597,38 +654,62 @@ document.addEventListener("alpine:init", () => {
       printWin.document.open();
       printWin.document.write(
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">' +
-        '<title>' + esc(title) + '</title>' +
+        '<title>' + esc(docTitle) + '</title>' +
         katexTags +
         '<style>' +
-        'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;max-width:820px;margin:0 auto;padding:28px 36px;}' +
-        '.cover{border-bottom:2px solid #111827;padding-bottom:14px;margin-bottom:24px;}' +
-        '.cover h1{margin:0;font-size:26px;color:#111827;}' +
-        '.cover p{margin:6px 0 0;color:#6b7280;font-size:14px;}' +
-        '.toc{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px 22px;margin-bottom:28px;page-break-after:always;}' +
-        '.toc h2{margin:0 0 10px;font-size:18px;color:#111827;}' +
-        '.toc ul{list-style:none;padding:0;margin:0;}' +
-        '.toc a{color:#1f2937;text-decoration:none;} .toc a:hover{text-decoration:underline;}' +
-        '.toc-l1{font-weight:600;margin-top:8px;font-size:14px;}' +
-        '.toc-l2{padding-left:18px;font-size:13px;color:#374151;margin-top:3px;}' +
-        '.toc-l3{padding-left:36px;font-size:12px;color:#6b7280;margin-top:2px;}' +
-        '.lecture-section{page-break-after:always;} .lecture-section:last-child{page-break-after:auto;}' +
-        '.lecture-title{font-size:21px;border-bottom:1px solid #d1d5db;padding-bottom:6px;margin:0 0 14px;color:#111827;}' +
-        '.lecture-body h1,.lecture-body h2{font-size:17px;margin-top:18px;color:#111827;}' +
-        '.lecture-body h3{font-size:15px;margin-top:14px;color:#1f2937;}' +
-        '.lecture-body pre{background:#f3f4f6;padding:10px 12px;border-radius:6px;overflow-x:auto;font-size:12px;}' +
-        '.lecture-body code{background:#f3f4f6;padding:1px 4px;border-radius:4px;font-size:90%;}' +
-        '.lecture-body blockquote{border-left:3px solid #93c5fd;margin:10px 0;padding:4px 12px;color:#4b5563;background:#eff6ff;}' +
-        '.lecture-body table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13px;}' +
-        '.lecture-body th,.lecture-body td{border:1px solid #d1d5db;padding:6px 8px;text-align:left;}' +
-        '@media print{body{padding:0;max-width:none;} .toc{background:#fff;}}' +
+        pageCss +
+        '*{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;}' +
+        'body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#111827;background:#fff;}' +
+        '#print-container{box-sizing:border-box;width:100%;}' +
+        '#print-margin-overlay{display:none;}' +
+        '#print-margin-overlay.active{display:block;position:fixed;top:0;right:0;bottom:0;border-left:1px dashed #cbd5e1;padding-left:3mm;box-sizing:border-box;pointer-events:none;}' +
+        '#print-margin-overlay .margin-label{font-size:7.5pt;color:#94a3b8;letter-spacing:0.8px;padding-top:0.5mm;font-weight:600;}' +
+        '#print-margin-overlay.pattern-dots{background-image:radial-gradient(#cbd5e1 0.75px,transparent 0.75px);background-size:5mm 5mm;background-position:2mm 6mm;}' +
+        '#print-margin-overlay.pattern-lines{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 6.8mm,#e2e8f0 6.8mm,#e2e8f0 7mm);background-position:0 7mm;}' +
+        '#print-margin-overlay.pattern-blank{background:#ffffff;}' +
+        '#print-container.layout-portrait-73{padding-right:58mm;}' +
+        '#print-margin-overlay.layout-portrait-73{width:53mm;}' +
+        '#print-container.layout-landscape-6535{padding-right:97mm;}' +
+        '#print-margin-overlay.layout-landscape-6535{width:91mm;}' +
+        '#print-container.layout-none{padding-right:0;}' +
+        '.print-lesson{break-before:page;page-break-before:always;}' +
+        '.print-lesson:first-child{break-before:auto;page-break-before:auto;}' +
+        '.print-header{border-bottom:2px solid #1e3a8a;padding-bottom:8px;margin-bottom:14px;}' +
+        '.print-course-tag{display:inline-block;font-size:8.5pt;color:#1d4ed8;background:#dbeafe;padding:2px 8px;border-radius:4px;font-weight:600;margin-bottom:5px;}' +
+        '.print-title{font-size:14.5pt;font-weight:700;color:#111827;margin:0 0 4px 0;line-height:1.35;}' +
+        '.print-meta{font-size:8.5pt;color:#64748b;}' +
+        '.print-toc{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px 12px;margin-bottom:16px;break-inside:avoid;page-break-inside:avoid;}' +
+        '.print-toc-title{font-size:8.5pt;font-weight:700;color:#334155;margin-bottom:5px;text-transform:uppercase;letter-spacing:0.5px;}' +
+        '.print-toc-list{list-style:none;margin:0;padding:0;column-count:2;column-gap:16px;font-size:8.5pt;line-height:1.5;color:#475569;}' +
+        '.print-toc-list li.toc-h3{font-weight:600;color:#1e293b;margin-top:2px;}' +
+        '.print-toc-list li.toc-h4{padding-left:10px;color:#64748b;}' +
+        '.notice-card{background:#fffbeb !important;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;padding:12px 16px;margin:0 0 18px 0;break-inside:avoid;page-break-inside:avoid;}' +
+        '.notice-card h2,.notice-card h3,.notice-card h4{color:#b45309 !important;border-bottom:none !important;margin:0 0 6px 0 !important;padding-bottom:0 !important;font-size:10.5pt !important;}' +
+        '.notice-card p:last-child,.notice-card ul:last-child{margin-bottom:0;}' +
+        '.markdown-body{font-size:9.8pt;line-height:1.65;color:#111827;}' +
+        '.markdown-body h2,.markdown-body h3{font-size:12pt;color:#111827;margin:16px 0 6px;padding-bottom:3px;border-bottom:1.5px solid #e5e7eb;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body h2:first-child,.markdown-body h3:first-child{margin-top:0;}' +
+        '.markdown-body h4{font-size:10.5pt;color:#1e40af;margin:12px 0 4px;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body h5{font-size:9.8pt;color:#374151;margin:8px 0 3px;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body p{margin:0 0 7px;orphans:3;widows:3;}' +
+        '.markdown-body strong{color:#111827;font-weight:600;}' +
+        '.markdown-body ul,.markdown-body ol{margin:0 0 7px;padding-left:18px;}' +
+        '.markdown-body li{margin-bottom:3px;}' +
+        '.markdown-body blockquote{margin:10px 0;padding:8px 12px;border-left:4px solid #3b82f6;background:#f8fafc;color:#475569;border-radius:0 6px 6px 0;break-inside:avoid;page-break-inside:avoid;}' +
+        '.markdown-body code{background:#f3f4f6;padding:1px 4px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;}' +
+        '.markdown-body pre{background:#f8fafc;padding:10px;border-radius:6px;overflow-x:auto;border:1px solid #e5e7eb;font-size:8.5pt;break-inside:avoid;page-break-inside:avoid;}' +
+        '.markdown-body table{border-collapse:collapse;width:100%;margin:12px 0;font-size:8.8pt;table-layout:fixed;word-wrap:break-word;break-inside:avoid;page-break-inside:avoid;}' +
+        '.markdown-body th,.markdown-body td{border:1px solid #d1d5db;padding:4px 6px;text-align:left;}' +
+        '.markdown-body th{background:#f3f4f6;font-weight:600;}' +
+        '.markdown-body hr{border:none;border-top:1px solid #e5e7eb;margin:16px 0;}' +
+        '.katex-display{font-size:0.9em;overflow:hidden;break-inside:avoid;page-break-inside:avoid;}' +
+        '@media screen{body{padding:24px 32px;background:#f3f4f6;} #print-container{background:#fff;max-width:900px;margin:0 auto;padding:28px 36px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} #print-margin-overlay.active{display:none;}}' +
         '</style></head><body>' +
-        '<div class="cover"><h1>' + esc(title) + '</h1>' +
-        '<p>' + (teacher ? esc(teacher) + ' · ' : '') + '共 ' + selected.length + ' 节课次</p></div>' +
-        '<nav class="toc"><h2>目录 (Table of Contents)</h2><ul>' + tocHtml + '</ul></nav>' +
-        sectionsHtml +
+        '<div id="print-margin-overlay" class="' + overlayClass + '"><div class="margin-label">NOTES / 课本补充</div></div>' +
+        '<div id="print-container" class="layout-' + layout + '">' + sectionsHtml + '</div>' +
         '<script>window.addEventListener("load",function(){' +
-        'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}]});}catch(e){}}' +
-        'setTimeout(function(){window.print();},400);' +
+        'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});}catch(e){}}' +
+        'setTimeout(function(){window.print();},350);' +
         '});</script></body></html>'
       );
       printWin.document.close();

@@ -1104,6 +1104,22 @@
       </p>
     </div>
 
+    <div class="px-4 py-2.5 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center gap-3 text-xs text-gray-700">
+      <span class="font-medium text-gray-600">PDF 排版设置：</span>
+      <select x-model="pdfLayout"
+              class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+        <option value="portrait-73">A4 竖版 7:3 手写栏（推荐）</option>
+        <option value="landscape-6535">A4 横版 6.5:3.5（平板手写）</option>
+        <option value="none">A4 竖版（无手写栏）</option>
+      </select>
+      <select x-model="pdfPattern" x-show="pdfLayout !== 'none'"
+              class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+        <option value="dots">浅色点阵</option>
+        <option value="lines">浅色横线</option>
+        <option value="blank">纯白留白</option>
+      </select>
+    </div>
+
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed space-y-1">
       <p>[MD] <strong>复制 / 下载 .md</strong>：纯前端导出所选课次原始 Markdown，适合直接导入 Obsidian。</p>
       <p>[PDF] <strong>导出 PDF（带目录）</strong>：纯前端生成带可点击目录（TOC）与公式排版的打印页，选择「存储为 PDF」即可。</p>

@@ -1,3 +1,4 @@
+import os
 """iCourse Subscriber — top-level orchestration.
 
 The runtime is split across cooperating components — Scheduler (pools +

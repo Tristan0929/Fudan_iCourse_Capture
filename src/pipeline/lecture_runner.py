@@ -219,6 +219,8 @@ class LectureRunner:
         bandwidth) on audio that would just be killed in Phase H."""
         existing = self._db.get_lecture(sub_id)
         self._used_official = False
+        self._used_official = False
+        self._used_whisper = False
         if existing and existing.get("transcript"):
             return False
         if config.USE_OFFICIAL_TRANSCRIPT:
@@ -323,6 +325,24 @@ class LectureRunner:
             transcript, segments = self._transcriber.transcribe_tail(
                 handle.path, handle.process, handle.stderr_chunks,
             )
+            from src.runtime import config as _cfg
+            if (
+                _cfg.MINOR_LANG_MODE
+                and transcript
+                and self._summarizer is not None
+                and self._summarizer.check_transcript_garbled(transcript)
+            ):
+                self._reporter.info(
+                    "    [MinorLang] SenseVoice output looks garbled; "
+                    "re-transcribing locally with faster-whisper..."
+                )
+                w_text, w_segs = self._transcriber.transcribe_whisper_raw(handle.path)
+                if w_text:
+                    transcript, segments = w_text, w_segs
+                    self._used_whisper = True
+                    self._reporter.info(
+                        f"    [MinorLang] Whisper fallback succeeded: {len(w_text)} chars"
+                    )
         except NoAudioStreamError as e:
             self._reporter.info(f"    [SKIP] Video-only (no audio stream): {e}")
             self._db.update_error(sub_id, "transcribe", str(e))
@@ -435,6 +455,8 @@ class LectureRunner:
             )
             if getattr(self, "_used_official", False) and "(官方字幕)" not in str(model_used):
                 model_used = f"{model_used} (官方字幕)"
+            if getattr(self, "_used_whisper", False) and "(Whisper)" not in str(model_used):
+                model_used = f"{model_used} (Whisper)"
             self._db.update_summary(sub_id, summary, model_used)
             return summary
         except Exception as e:

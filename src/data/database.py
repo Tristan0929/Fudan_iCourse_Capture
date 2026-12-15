@@ -193,7 +193,7 @@ class Database:
         return {row["sub_id"] for row in rows}
 
     def get_unprocessed_lectures(self, course_id: str | None = None,
-                                  max_errors: int | None = None) -> list[dict]:
+                                  max_errors: int = 6) -> list[dict]:
         """Return lectures that need (re-)processing in this run."""
         query = "SELECT * FROM lectures WHERE processed_at IS NULL"
         params: list = []

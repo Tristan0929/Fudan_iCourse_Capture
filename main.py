@@ -254,13 +254,9 @@ def _drive_lectures(client: ICourseClient, db: Database,
                     if attempt < max_run_attempts:
                         time.sleep(2)
         finally:
-            # Belt-and-braces: drop any lingering prefetch entry for this
-            # lecture so we don't leak bytes if the runner crashed before
-            # PPTPipeline.submit released the cache.
             scheduler.image_cache.discard(sub_id)
             scheduler.audio_downloader.release(sub_id)
             _push_db_checkpoint(sub_id)
-
 
 def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,
                 email_items: list) -> None:

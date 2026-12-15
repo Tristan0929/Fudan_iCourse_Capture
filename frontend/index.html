@@ -365,6 +365,9 @@
                           lec.state === 'novideo' ? 'No Video' :
                           lec.state === 'skipped' ? 'No Content' :
                           'Failed: ' + (lec.error_stage || 'unknown')"></span>
+                <span x-show="lec.state === 'ready' && lec.summary_model && lec.summary_model.includes('(Whisper)')"
+                      class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-purple-50 text-purple-700 border border-purple-200">Whisper</span>
+                <span x-show="lec.sub_id" class="ml-1 text-[11px] font-mono text-gray-400" x-text="'#' + lec.sub_id"></span>
                 <span x-show="lec.state === 'ready' && lec.summary_model && lec.summary_model.includes('官方字幕')"
                       class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">官方字幕</span>
             </div>
@@ -768,6 +771,14 @@
                    :disabled="singleRunIds.length === 0"
                    class="w-3.5 h-3.5 rounded border-gray-300 text-emerald-500 focus:ring-emerald-400">
             <span class="text-xs text-gray-500">官方字幕</span>
+          </label>
+          <label class="flex items-center gap-1.5 cursor-pointer select-none"
+                 :class="singleRunIds.length === 0 ? 'opacity-40' : ''"
+                 title="先跑 SenseVoice，DeepSeek 质检若判定乱码则自动切本地 Whisper">
+            <input type="checkbox" x-model="singleRunMinorLang"
+                   :disabled="singleRunIds.length === 0"
+                   class="w-3.5 h-3.5 rounded border-gray-300 text-purple-500 focus:ring-purple-400">
+            <span class="text-xs text-gray-500">小语种增强</span>
           </label>
           <button @click="runSingleRunWorkflow()" :disabled="singleRunTriggering || singleRunIds.length === 0"
                   class="px-5 py-2.5 bg-emerald-500 text-white rounded-lg text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 flex items-center gap-2">

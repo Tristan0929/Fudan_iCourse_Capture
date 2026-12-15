@@ -285,6 +285,7 @@ document.addEventListener("alpine:init", () => {
     subsLoading: false, subsStale: false,
     singleRunTriggering: false,
     singleRunUseOfficial: false,
+    singleRunMinorLang: false,
     /* Per-browser pinned-courses set, lazily synced to localStorage. */
     starred: _loadStarred(),
 
@@ -1253,7 +1254,7 @@ document.addEventListener("alpine:init", () => {
         // than overloading the scheduled check workflow.
         await ICS.github.triggerSingleRunWorkflow(
           this.repoOwner, this.repoName, "main", creds.token,
-          this.singleRunIds, this.singleRunUseOfficial,
+          this.singleRunIds, this.singleRunUseOfficial, null, this.singleRunMinorLang,
         );
         this._toast(
           "已触发单次运行，处理 " + this.singleRunIds.length + " 门课。请到 Actions 查看进度",

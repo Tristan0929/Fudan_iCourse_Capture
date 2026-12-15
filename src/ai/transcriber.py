@@ -567,6 +567,48 @@ class Transcriber:
 
     # ── Public mode 1 — disk tail-f (preferred) ─────────────────────────
 
+    def transcribe_whisper_raw(self, raw_path: str) -> tuple[str, list[dict]]:
+        """Transcribe an existing 16kHz float32 PCM file with local faster-whisper."""
+        import os
+        import numpy as np
+        from src.runtime import config as _cfg
+
+        if not raw_path or not os.path.exists(raw_path):
+            return ("", [])
+        audio = np.fromfile(raw_path, dtype=np.float32)
+        if audio.size == 0:
+            return ("", [])
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError:
+            print("[Whisper] faster-whisper not installed; skipping fallback")
+            return ("", [])
+        if getattr(self, "_whisper_model", None) is None:
+            print(f"[Whisper] Loading faster-whisper ({_cfg.WHISPER_MODEL_SIZE}, int8)...")
+            self._whisper_model = WhisperModel(
+                _cfg.WHISPER_MODEL_SIZE, device="cpu", compute_type="int8"
+            )
+        segs_gen, info = self._whisper_model.transcribe(
+            audio, beam_size=5, vad_filter=True
+        )
+        print(
+            f"[Whisper] Detected language={getattr(info, 'language', '?')} "
+            f"(prob={getattr(info, 'language_probability', 0.0):.2f})"
+        )
+        segments: list[dict] = []
+        parts: list[str] = []
+        for seg in segs_gen:
+            txt = (seg.text or "").strip()
+            if not txt:
+                continue
+            segments.append({
+                "start_ms": int(seg.start * 1000),
+                "end_ms": int(seg.end * 1000),
+                "text": txt,
+            })
+            parts.append(txt)
+        return ("\n".join(parts), segments)
+
     def transcribe_tail(self, audio_path: str,
                         ffmpeg_proc: subprocess.Popen,
                         stderr_chunks: list[bytes],

@@ -17,6 +17,11 @@ on:
         required: false
         default: false
         type: boolean
+      minor_lang_mode:
+        description: "Enable minor-language mode (LLM quality check + local Whisper fallback)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -170,6 +175,17 @@ jobs:
             echo "hash=none" >> $GITHUB_OUTPUT
           fi
 
+      - name: Cache Whisper models (minor language mode)
+        if: ${{ inputs.minor_lang_mode }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: whisper-models-small-v1
+
+      - name: Install faster-whisper (minor language mode)
+        if: ${{ inputs.minor_lang_mode }}
+        run: pip install --quiet faster-whisper
+
       - name: Run
         timeout-minutes: 350
         env:
@@ -178,6 +194,7 @@ jobs:
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
           COURSE_IDS: ${{ inputs.course_ids }}
           USE_OFFICIAL_TRANSCRIPT: ${{ inputs.use_official_transcript && '1' || '' }}
+          MINOR_LANG_MODE: ${{ inputs.minor_lang_mode && '1' || '' }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           RECEIVER_EMAIL: ${{ secrets.RECEIVER_EMAIL }}

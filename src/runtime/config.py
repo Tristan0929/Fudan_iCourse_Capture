@@ -173,6 +173,13 @@ USE_OFFICIAL_TRANSCRIPT = (
     in ("1", "true", "yes")
 )
 
+# 是否开启小语种增强（SenseVoice 后由 LLM 质检，乱码则自动切本地 faster-whisper）
+MINOR_LANG_MODE = (
+    os.environ.get("MINOR_LANG_MODE", "").strip().lower()
+    in ("1", "true", "yes")
+)
+WHISPER_MODEL_SIZE = os.environ.get("WHISPER_MODEL_SIZE", "small").strip() or "small"
+
 # 监控的课程 ID 列表
 COURSE_IDS = [
     c.strip()

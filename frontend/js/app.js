@@ -810,35 +810,26 @@ document.addEventListener("alpine:init", () => {
       this.subsStale = false;
       this.subscribedIds = [];
       try {
-        var creds = _loadCreds();
-        var info = await ICS.github.getCourseIdsSecretInfo(
-          this.repoOwner, this.repoName, creds.token,
-        );
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem(this._subscriptionCacheKey()) || "null"); } catch {}
-        var metaRaw = ICS.db.getMeta("course_ids");
-        var syncedAt = ICS.db.getMeta("course_ids_synced_at");
-        // GitHub may round secret timestamps to seconds. Keep a small margin
-        // so a write near the workflow snapshot cannot look synchronized.
-        if (!info) {
-          this.subscribedIds = [];
-        } else if (cached && Array.isArray(cached.ids)
-                   && cached.updatedAt === info.updated_at) {
-          this.subscribedIds = cached.ids.map(String);
-        } else if (syncedAt && Date.parse(syncedAt) >= Date.parse(info.updated_at) + 2000) {
-          this.subscribedIds = (metaRaw || "").split(",").map(function(s) { return s.trim(); }).filter(Boolean);
-        } else {
-          this.subsStale = true;
-          this.subsError = "Secret 已更新，但数据库尚未同步当前订阅。请在 iCourse Check 工作流完成后刷新页面。";
-        }
-        if (!this.subsStale) {
-          localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
-            ids: this.subscribedIds, updatedAt: info?.updated_at || null,
-          }));
-        }
+        var idSet = new Set(cached && Array.isArray(cached.ids) ? cached.ids.map(String) : []);
+        // 自动识别未完结课程：课次标题或日期中存在 >= 今天的课次，自动加入跟踪
+        var today = new Date().toISOString().slice(0, 10);
+        var localCourses = ICS.db.getCourses() || [];
+        localCourses.forEach(function (c) {
+          var lecs = ICS.db.getLectures(c.course_id) || [];
+          var hasUpcoming = lecs.some(function (l) {
+            var m = String(l.sub_title || l.date || "").match(/\d{4}-\d{2}-\d{2}/);
+            return m && m[0] >= today;
+          });
+          if (hasUpcoming) idSet.add(String(c.course_id));
+        });
+        this.subscribedIds = Array.from(idSet);
+        localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
+          ids: this.subscribedIds, updatedAt: new Date().toISOString(),
+        }));
       } catch (e) {
-        this.subsStale = true;
-        this.subsError = e?.message || "无法检查当前订阅";
+        this.subsError = e?.message || "无法读取本地跟踪列表";
       } finally {
         this.subsLoading = false;
       }
@@ -994,27 +985,12 @@ document.addEventListener("alpine:init", () => {
       this.subsError = "";
       var savedIds = this.subscribedIds.slice();
       try {
-        var written = await ICS.github.setCourseIdsSecret(
-          this.repoOwner, this.repoName, creds.token, savedIds,
-        );
-        try {
-          var info = await ICS.github.getCourseIdsSecretInfo(
-            this.repoOwner, this.repoName, creds.token,
-          );
-          if (!info) throw new Error("COURSE_IDS Secret 写入后无法读取元数据");
-          localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
-            ids: savedIds, updatedAt: info.updated_at,
-          }));
-          this._toast(
-            "已保存 " + written.split(",").filter(Boolean).length + " 门课到 COURSE_IDS secret",
-            "success",
-          );
-        } catch (e) {
-          this.subsStale = true;
-          this.subsError = "Secret 已写入，但无法核对本地记录。请在 iCourse Check 工作流完成后刷新页面。";
-        }
+        localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
+          ids: savedIds, updatedAt: new Date().toISOString(),
+        }));
+        this._toast("已保存 " + savedIds.length + " 门课到本地跟踪列表", "success");
       } catch (e) {
-        this.subsError = e?.message || "保存失败";
+        this.subsError = e?.message || "本地保存失败";
       } finally {
         this.subsSaving = false;
       }

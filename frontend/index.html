@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>iCourse Subscriber</title>
+  <title>iCourse Capture</title>
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -209,7 +209,7 @@
 
   <!-- ─── SETUP WIZARD ─── -->
   <div x-show="view === 'setup'" class="max-w-md mx-auto p-6 mt-8">
-    <h2 class="text-xl font-bold text-gray-800 mb-1">iCourse Subscriber</h2>
+    <h2 class="text-xl font-bold text-gray-800 mb-1">iCourse Capture</h2>
     <p class="text-sm text-gray-500 mb-6">Enter your credentials to connect to your encrypted database.</p>
 
     <div class="space-y-4">
@@ -297,7 +297,10 @@
                       :title="isStarred(c.course_id) ? '取消置顶' : '置顶'"
                       x-text="isStarred(c.course_id) ? '★' : '☆'"></span>
               <div class="min-w-0">
-                <h3 class="font-semibold text-gray-800 truncate" x-text="c.title"></h3>
+                <div class="flex items-center gap-2 min-w-0">
+                  <h3 class="font-semibold text-gray-800 truncate" x-text="c.title"></h3>
+                  <span class="text-[11px] font-mono bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded flex-shrink-0" x-text="'#' + c.course_id"></span>
+                </div>
                 <p class="text-sm text-gray-500 mt-0.5" x-text="c.teacher"></p>
               </div>
             </div>
@@ -733,7 +736,7 @@
           <button @click="saveSubscriptions()" :disabled="subsSaving || subsLoading || subsStale"
                   class="px-5 py-2.5 bg-blue-500 text-white rounded-lg text-sm font-medium hover:bg-blue-600 disabled:opacity-50 flex items-center gap-2">
             <div x-show="subsSaving" class="spinner !w-4 !h-4 !border-2 !border-white/30 !border-t-white"></div>
-            <span x-text="subsSaving ? '加密上传中…' : '保存订阅到 Secret'"></span>
+            <span x-text="subsSaving ? '保存中…' : '保存本地跟踪'"></span>
           </button>
           <label class="flex items-center gap-1.5 cursor-pointer select-none"
                  :class="singleRunIds.length === 0 ? 'opacity-40' : ''">
@@ -1096,7 +1099,6 @@
 
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed space-y-1">
       <p>[MD] <strong>复制 Markdown</strong>：导出所选课次的摘要到剪贴板，纯浏览器端操作，无需网络。</p>
-      <p>[PDF] <strong>触发后台导出</strong>：通过 GitHub Actions 生成 PDF，发送到 RECEIVER_EMAIL。预计 1-3 分钟。</p>
     </div>
 
     <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">
@@ -1109,11 +1111,7 @@
               class="px-4 py-2 text-sm rounded-lg border border-green-300 text-green-700 hover:bg-green-50">
         复制 Markdown
       </button>
-      <button @click="exportSelectedToPdf()"
-              :disabled="exportingPdf"
-              class="px-4 py-2 text-sm rounded-lg bg-blue-500 text-white hover:bg-blue-600 disabled:opacity-50"
-              x-text="exportingPdf ? '触发中…' : '触发后台导出'">
-      </button>
+
     </div>
   </div>
 </div>

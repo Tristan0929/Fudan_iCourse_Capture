@@ -424,6 +424,42 @@ async function _syncTrackedCoursesToDataBranch(owner, repo, token, courseIds) {
   }
 }
 
+// ── Config self-test (test_config.yml) ─────────────────────────────────
+async function _triggerTestConfigWorkflow(owner, repo, ref, token) {
+  const url = `${_GH_API}/repos/${owner}/${repo}/actions/workflows/test_config.yml/dispatches`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ ref: ref || "main" }),
+  });
+  if (res.status === 204) return;
+  const body = await res.text().catch(() => "");
+  if (res.status === 403 || res.status === 404) {
+    throw new Error(
+      "无法触发自测 workflow。请确认 PAT 已开启 Actions: Read and write 权限，" +
+      `且 test_config.yml 已部署到 ref '${ref || "main"}'。服务端：${res.status} ${body}`
+    );
+  }
+  throw new Error(`GitHub API error ${res.status}: ${body}`);
+}
+
+// Return the newest run of a workflow file: {id, status, conclusion, html_url, created_at}.
+async function _getLatestWorkflowRun(owner, repo, workflowFile, token) {
+  const url = `${_GH_API}/repos/${owner}/${repo}/actions/workflows/${workflowFile}/runs?per_page=1`;
+  const res = await fetch(url, { headers: _ghHeaders(token) });
+  if (!res.ok) throw new Error(`读取运行状态失败 (${res.status})`);
+  const data = await res.json();
+  const run = (data.workflow_runs || [])[0];
+  if (!run) return null;
+  return {
+    id: run.id,
+    status: run.status,          // queued | in_progress | completed
+    conclusion: run.conclusion,  // success | failure | cancelled | null
+    html_url: run.html_url,
+    created_at: run.created_at,
+  };
+}
+
 window.ICS.github = {
   detectRepo: _detectRepo,
   getLatestCommitSha: _getLatestCommitSha,
@@ -441,4 +477,6 @@ window.ICS.github = {
   getCheckWorkflowTimeBJT: _getCheckWorkflowTimeBJT,
   updateCheckWorkflowTimeBJT: _updateCheckWorkflowTimeBJT,
   syncTrackedCoursesToDataBranch: _syncTrackedCoursesToDataBranch,
+  triggerTestConfigWorkflow: _triggerTestConfigWorkflow,
+  getLatestWorkflowRun: _getLatestWorkflowRun,
 };

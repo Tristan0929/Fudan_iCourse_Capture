@@ -1,0 +1,40 @@
+name: Test Config
+
+# 配置自测：用真实 Secrets 跑一遍 LLM 与邮箱，确认添加的 API key / 邮箱能否真正使用。
+# 由前端设置页的"测试配置"按钮触发（workflow_dispatch）。不碰数据库、不发课程邮件，
+# 只发一封极简自测邮件到收件地址。整个 job 成功=配置通过，失败=有问题（看日志的 [FAIL]）。
+on:
+  workflow_dispatch:
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install minimal deps
+        run: pip install --quiet openai
+
+      - name: Run self-test
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_BASE_URL: ${{ secrets.DEEPSEEK_BASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_BASE_URL: ${{ secrets.GEMINI_BASE_URL }}
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          DASHSCOPE_BASE_URL: ${{ secrets.DASHSCOPE_BASE_URL }}
+          CUSTOM_PROVIDER_1_API_KEY: ${{ secrets.CUSTOM_PROVIDER_1_API_KEY }}
+          CUSTOM_PROVIDER_1_BASE_URL: ${{ secrets.CUSTOM_PROVIDER_1_BASE_URL }}
+          CUSTOM_PROVIDER_2_API_KEY: ${{ secrets.CUSTOM_PROVIDER_2_API_KEY }}
+          CUSTOM_PROVIDER_2_BASE_URL: ${{ secrets.CUSTOM_PROVIDER_2_BASE_URL }}
+          SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          RECEIVER_EMAIL: ${{ secrets.RECEIVER_EMAIL }}
+        run: python -u scripts/selftest.py

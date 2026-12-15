@@ -277,6 +277,7 @@ document.addEventListener("alpine:init", () => {
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
     exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots", autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
+    testBusy: false, testStatus: "", testRunUrl: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
@@ -635,6 +636,59 @@ document.addEventListener("alpine:init", () => {
         this._toast(this.autoTrackStatus, "error");
       } finally {
         this.autoTrackBusy = false;
+      }
+    },
+
+    // ── Config self-test: run LLM + email check in the cloud and report ──
+    async testConfig() {
+      if (this.testBusy) return;
+      var creds = _loadCreds();
+      var token = creds?.token || this.config?.token || "";
+      var owner = this.repoOwner || this.config?.owner || "";
+      var repo = this.repoName || this.config?.repo || "";
+      var branch = this.config?.codeBranch || "main";
+      if (!token || !owner || !repo) {
+        this._toast("请先完成连接登录", "error");
+        return;
+      }
+      this.testBusy = true;
+      this.testRunUrl = "";
+      this.testStatus = "正在触发自测…";
+      try {
+        var since = Date.now() - 10000; // tolerate minor clock skew
+        await ICS.github.triggerTestConfigWorkflow(owner, repo, branch, token);
+        this.testStatus = "已触发，等待云端运行…（约 1–2 分钟）";
+        var run = null;
+        for (var i = 0; i < 60; i++) {           // poll up to ~3 min
+          await new Promise(function (r) { setTimeout(r, 3000); });
+          var latest = null;
+          try {
+            latest = await ICS.github.getLatestWorkflowRun(owner, repo, "test_config.yml", token);
+          } catch (e) { continue; }
+          if (!latest) continue;
+          if (new Date(latest.created_at).getTime() < since) continue; // old run
+          run = latest;
+          this.testRunUrl = latest.html_url || "";
+          if (latest.status === "completed") break;
+          this.testStatus = "云端运行中…";
+        }
+        if (!run || run.status !== "completed") {
+          this.testStatus = "等待超时，请稍后到 Actions 查看本次结果。";
+          this._toast(this.testStatus, "error");
+          return;
+        }
+        if (run.conclusion === "success") {
+          this.testStatus = "✅ 配置可用：LLM 正常；邮箱若已配置也已发出一封测试邮件（去邮箱确认收到）。";
+          this._toast("配置测试通过 ✅", "success");
+        } else {
+          this.testStatus = "❌ 存在问题（" + (run.conclusion || "失败") + "）。点下方链接看日志里的 [FAIL] 行。";
+          this._toast("配置测试未通过 ❌", "error");
+        }
+      } catch (e) {
+        this.testStatus = "触发失败：" + (e?.message || e);
+        this._toast(this.testStatus, "error");
+      } finally {
+        this.testBusy = false;
       }
     },
 
@@ -1010,6 +1064,10 @@ document.addEventListener("alpine:init", () => {
       this.settingsForm = { ...(_loadCreds() || {}) };
       this.showSecrets = {};
       this.navigate("settings");
+      // Reflect the real workflow on/off state every time Settings opens,
+      // so the daily-auto-track switch isn't stuck at its default (off)
+      // after a reload. Silent-fails if not logged in / repo not set.
+      this.loadAutoTrackSettings();
     },
     async saveSettingsAndReload() {
       _saveCreds({ ...this.settingsForm });
@@ -1044,6 +1102,25 @@ document.addEventListener("alpine:init", () => {
       return _LS + "lastSubscribed:" + this.repoOwner.toLowerCase()
         + "/" + this.repoName.toLowerCase();
     },
+    // Courses the user has explicitly removed from the subscription column.
+    // The auto-detect-upcoming logic in openSubscriptions must respect these,
+    // otherwise an unfinished course the user deliberately dropped keeps
+    // reappearing every time the view is opened.
+    _subscriptionExcludedKey() {
+      return _LS + "subExcluded:" + this.repoOwner.toLowerCase()
+        + "/" + this.repoName.toLowerCase();
+    },
+    _loadExcludedIds() {
+      try {
+        var raw = JSON.parse(localStorage.getItem(this._subscriptionExcludedKey()) || "null");
+        return new Set(Array.isArray(raw) ? raw.map(String) : []);
+      } catch { return new Set(); }
+    },
+    _saveExcludedIds(set) {
+      try {
+        localStorage.setItem(this._subscriptionExcludedKey(), JSON.stringify(Array.from(set)));
+      } catch {}
+    },
     async openSubscriptions() {
       try {
         this._go("subscriptions");
@@ -1077,16 +1154,20 @@ document.addEventListener("alpine:init", () => {
         var cached = null;
         try { cached = JSON.parse(localStorage.getItem(this._subscriptionCacheKey()) || "null"); } catch {}
         var idSet = new Set(cached && Array.isArray(cached.ids) ? cached.ids.map(String) : []);
-        // 自动识别未完结课程：课次标题或日期中存在 >= 今天的课次，自动加入跟踪
+        // 自动识别未完结课程：课次标题或日期中存在 >= 今天的课次，自动加入跟踪。
+        // 但跳过用户已明确移除的课程（excluded），否则移走后一返回又会被加回来。
+        var excluded = this._loadExcludedIds();
         var today = new Date().toISOString().slice(0, 10);
         var localCourses = ICS.db.getCourses() || [];
         localCourses.forEach(function (c) {
+          var cid = String(c.course_id);
+          if (excluded.has(cid)) return;
           var lecs = ICS.db.getLectures(c.course_id) || [];
           var hasUpcoming = lecs.some(function (l) {
             var m = String(l.sub_title || l.date || "").match(/\d{4}-\d{2}-\d{2}/);
             return m && m[0] >= today;
           });
-          if (hasUpcoming) idSet.add(String(c.course_id));
+          if (hasUpcoming) idSet.add(cid);
         });
         this.subscribedIds = Array.from(idSet);
         localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
@@ -1203,7 +1284,13 @@ document.addEventListener("alpine:init", () => {
       if (this.subsLoading || this.subsStale || this.subsSaving) return;
       var target = new Set(this.subscribedIds.map(String));
       var selected = this.subsSelMiddle;
-      for (var i = 0; i < selected.length; i++) target.add(selected[i]);
+      // Re-adding a course clears any prior explicit removal.
+      var excluded = this._loadExcludedIds();
+      for (var i = 0; i < selected.length; i++) {
+        target.add(selected[i]);
+        excluded.delete(String(selected[i]));
+      }
+      this._saveExcludedIds(excluded);
       this.subscribedIds = Array.from(target);
       this.subsSelMiddle = [];
       this._refreshSubscribedCache();
@@ -1212,7 +1299,13 @@ document.addEventListener("alpine:init", () => {
       if (this.subsLoading || this.subsStale || this.subsSaving) return;
       var target = new Set(this.subscribedIds.map(String));
       var selected = this.subsSelLeft;
-      for (var i = 0; i < selected.length; i++) target.delete(selected[i]);
+      // Remember the removal so auto-detect-upcoming won't add it back.
+      var excluded = this._loadExcludedIds();
+      for (var i = 0; i < selected.length; i++) {
+        target.delete(selected[i]);
+        excluded.add(String(selected[i]));
+      }
+      this._saveExcludedIds(excluded);
       this.subscribedIds = Array.from(target);
       this.subsSelLeft = [];
       this._refreshSubscribedCache();

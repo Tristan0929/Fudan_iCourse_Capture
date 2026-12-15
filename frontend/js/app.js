@@ -1234,12 +1234,15 @@ document.addEventListener("alpine:init", () => {
       this.subsError = "";
       var savedIds = this.subscribedIds.slice();
       try {
+        await ICS.github.setCourseIdsSecret(
+          this.repoOwner, this.repoName, creds.token, savedIds
+        );
         localStorage.setItem(this._subscriptionCacheKey(), JSON.stringify({
           ids: savedIds, updatedAt: new Date().toISOString(),
         }));
-        this._toast("已保存 " + savedIds.length + " 门课到本地跟踪列表", "success");
+        this._toast("已加密保存 " + savedIds.length + " 门课到 COURSE_IDS Secret", "success");
       } catch (e) {
-        this.subsError = e?.message || "本地保存失败";
+        this.subsError = e?.message || "保存到 Secrets 失败";
       } finally {
         this.subsSaving = false;
       }

@@ -52,8 +52,29 @@ function _restoreFormulas(html, formulas) {
   return html;
 }
 
+function _normalizeMarkdown(mdText) {
+  if (!mdText) return "";
+  var s = String(mdText).replace(/\r\n?/g, "\n").trim();
+  // 去掉外层误包的 ```markdown ... ``` 代码块
+  s = s.replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1");
+  // 暂存代码块，避免误改代码里的 # 注释
+  var blocks = [];
+  s = s.replace(/```[\s\S]*?```/g, function (m) {
+    blocks.push(m);
+    return "@@CODE_BLOCK_" + (blocks.length - 1) + "@@";
+  });
+  // 修复标题行：去行首缩进/零宽字符/误转义 \#，统一把全角空格或漏空格规范为单个半角空格
+  s = s.replace(/^[ \t\u3000\u200b\ufeff]*\\?(#{1,6})[ \t\u3000]*([^\n#])/gm, "$1 $2");
+  // 标题前若紧贴正文，自动补一个空行
+  s = s.replace(/([^\n])\n(#{1,6} )/g, "$1\n\n$2");
+  // 还原代码块
+  s = s.replace(/@@CODE_BLOCK_(\d+)@@/g, function (_, i) { return blocks[Number(i)]; });
+  return s;
+}
+
 function _renderMarkdown(mdText, parser = marked) {
   if (!mdText) return "";
+  mdText = _normalizeMarkdown(mdText);
   var stashed = _stashFormulas(mdText);
   var rawHtml = parser.parse(stashed.text, { breaks: true });
   var restored = _restoreFormulas(rawHtml, stashed.formulas);

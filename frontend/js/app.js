@@ -606,7 +606,7 @@ document.addEventListener("alpine:init", () => {
         if (this.autoTrackEnabled) {
           var tracked = this._collectLocalTrackedIds();
           if (tracked.length) {
-            await ICS.github.syncTrackedCoursesToDataBranch(owner, repo, token, tracked);
+            await ICS.github.setCourseIdsSecret(owner, repo, token, tracked);
           }
           await ICS.github.updateCheckWorkflowTimeBJT(owner, repo, branch, token, this.autoTrackTime);
         }

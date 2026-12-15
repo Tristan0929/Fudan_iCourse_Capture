@@ -26,7 +26,7 @@ jobs:
             fi
           fi
           echo "course_ids=$TRACKED" >> "$GITHUB_OUTPUT"
-          echo "Loaded tracked courses: ${TRACKED:-<none, fallback to secrets.COURSE_IDS>}"
+          echo "Using COURSE_IDS from repository secrets."
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -186,7 +186,7 @@ jobs:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
+          COURSE_IDS: ${{ secrets.COURSE_IDS }}
           CRAWL_TERM: ${{ secrets.CRAWL_TERM }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
@@ -206,12 +206,12 @@ jobs:
         env:
           STUID: ${{ secrets.STUID }}
           UISPSW: ${{ secrets.UISPSW }}
-          COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
+          COURSE_IDS: ${{ secrets.COURSE_IDS }}
           # Persisted by the sharder into meta('subscribed_course_ids')
           # so single_run.yml / delete_course.yml (which run with a
           # different or no COURSE_IDS) still know the user's real
           # subscription and don't reclassify everything as cold.
-          SUBSCRIBED_COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
+          SUBSCRIBED_COURSE_IDS: ${{ secrets.COURSE_IDS }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

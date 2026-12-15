@@ -77,7 +77,7 @@ class LectureRunner:
     # ── Public entry point ──────────────────────────────────────────────
 
     def run(self, course_id: str, course_title: str, lecture: dict,
-            next_info: Optional[tuple[str, str]] = None) -> Optional[str]:
+            next_info: Optional[tuple[str, str]] = None, force_official: bool = False) -> Optional[str]:
         """Process one lecture.  Returns the summary text or None.
 
         ``next_info``: ``(course_id, sub_id)`` of the next lecture, used to
@@ -121,7 +121,7 @@ class LectureRunner:
         # ── Phase D — ASR transcription ────────────────────────────────
         transcript, transcript_segments = self._get_transcript(
             existing, course_id, sub_id,
-        )
+         force_official=force_official)
         if transcript is None:
             ppt_handle.drain()
             kept_pages = self._db.get_done_ppt_pages(sub_id)
@@ -221,6 +221,19 @@ class LectureRunner:
         self._used_official = False
         self._used_official = False
         self._used_whisper = False
+        if force_official:
+            self._reporter.info(
+                "    [Fallback] Trying official transcript + PPT OCR..."
+            )
+            official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
+            if official is not None:
+                self._used_official = True
+                self._reporter.info("    [OK] Fallback to official transcript succeeded.")
+                return official
+            err_msg = "无 ffmpeg，无 official transcript"
+            self._db.update_error(sub_id, "transcribe", err_msg)
+            raise RuntimeError(err_msg)
+
         if existing and existing.get("transcript"):
             return False
         if config.USE_OFFICIAL_TRANSCRIPT:
@@ -265,7 +278,7 @@ class LectureRunner:
         return True
 
     def _get_transcript(self, existing: dict | None, course_id: str,
-                        sub_id: str) -> tuple[Optional[str], Optional[list]]:
+                        sub_id: str, force_official: bool = False) -> tuple[Optional[str], Optional[list]]:
         """Return (transcript, segments) or (None, None) on skip.
 
         Prefer video ASR by default, with official subtitles as the fallback
@@ -365,16 +378,7 @@ class LectureRunner:
                 f"    [FAIL] Transcription error: {type(e).__name__}: {e}"
             )
             self._release_audio(sub_id)
-            self._reporter.info(
-                "    [Fallback] ffmpeg failed, trying official transcript..."
-            )
-            official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
-            if official is not None:
-                self._reporter.info("    [OK] Fallback to official transcript succeeded.")
-                self._used_official = True
-                return official
-            err_msg = f"无 ffmpeg，无 official transcript ({e})"
-            self._db.update_error(sub_id, "transcribe", err_msg)
+            self._db.update_error(sub_id, "transcribe", str(e))
             raise
 
         self._db.update_transcript(sub_id, transcript)

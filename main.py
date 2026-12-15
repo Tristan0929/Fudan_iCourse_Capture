@@ -231,6 +231,7 @@ def _drive_lectures(client: ICourseClient, db: Database,
 
         try:
             max_run_attempts = 3
+            succeeded = False
             for attempt in range(1, max_run_attempts + 1):
                 _check_session(client)
                 try:
@@ -245,6 +246,7 @@ def _drive_lectures(client: ICourseClient, db: Database,
                             "date": lecture.get("date", ""),
                             "summary": summary,
                         })
+                    succeeded = True
                     break
                 except Exception:
                     reporter.lecture_error(sub_id)
@@ -253,6 +255,31 @@ def _drive_lectures(client: ICourseClient, db: Database,
                     scheduler.audio_downloader.release(sub_id)
                     if attempt < max_run_attempts:
                         time.sleep(2)
+
+            if not succeeded and not config.USE_OFFICIAL_TRANSCRIPT:
+                reporter.info(
+                    f"    [Fallback] {sub_id} failed {max_run_attempts} ASR attempts; "
+                    "trying official transcript once..."
+                )
+                _check_session(client)
+                try:
+                    summary = runner.run(
+                        course_id, course_title, lecture,
+                        next_info=next_info, force_official=True,
+                    )
+                    if summary:
+                        email_items.append({
+                            "sub_id": sub_id,
+                            "course_title": course_title,
+                            "sub_title": lecture.get("sub_title", sub_id),
+                            "date": lecture.get("date", ""),
+                            "summary": summary,
+                        })
+                except Exception:
+                    reporter.lecture_error(sub_id)
+                    traceback.print_exc()
+                    scheduler.image_cache.discard(sub_id)
+                    scheduler.audio_downloader.release(sub_id)
         finally:
             scheduler.image_cache.discard(sub_id)
             scheduler.audio_downloader.release(sub_id)

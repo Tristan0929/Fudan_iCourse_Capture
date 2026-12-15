@@ -1105,7 +1105,8 @@
     </div>
 
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed space-y-1">
-      <p>[MD] <strong>复制 Markdown</strong>：导出所选课次的摘要到剪贴板，纯浏览器端操作，无需网络。</p>
+      <p>[MD] <strong>复制 / 下载 .md</strong>：纯前端导出所选课次原始 Markdown，适合直接导入 Obsidian。</p>
+      <p>[PDF] <strong>导出 PDF（带目录）</strong>：纯前端生成带可点击目录（TOC）与公式排版的打印页，选择「存储为 PDF」即可。</p>
     </div>
 
     <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">
@@ -1117,6 +1118,14 @@
       <button @click="exportSelectedToClipboard()"
               class="px-4 py-2 text-sm rounded-lg border border-green-300 text-green-700 hover:bg-green-50">
         复制 Markdown
+      </button>
+      <button @click="downloadSelectedMarkdown()"
+              class="px-4 py-2 text-sm rounded-lg border border-emerald-400 text-emerald-700 hover:bg-emerald-50">
+        下载 .md
+      </button>
+      <button @click="exportSelectedToPdf()"
+              class="px-4 py-2 text-sm rounded-lg bg-blue-500 text-white hover:bg-blue-600">
+        导出 PDF（带目录）
       </button>
 
     </div>

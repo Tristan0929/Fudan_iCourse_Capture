@@ -507,43 +507,132 @@ document.addEventListener("alpine:init", () => {
     selectedExportCount() {
       return this.getExportableLectures().filter((lec) => this.exportSelection[lec.sub_id]).length;
     },
-    async exportSelectedToPdf() {
-      // Triggers .github/workflows/export.yml via workflow_dispatch.  The
-      // workflow runs scripts/export_course.py (WeasyPrint) and emails the
-      // PDF to RECEIVER_EMAIL — same output and same code path as a manual
-      // run from the Actions UI.  We dropped the in-browser html2pdf.js
-      // approach because the screenshot-based pipeline produced blank PDFs
-      // unreliably; routing through Actions reuses the working tech stack.
-      if (this.exportingPdf) return;
-      const selected = this.getExportableLectures().filter(
-        (lec) => this.exportSelection[lec.sub_id]
+    _buildSelectedMarkdown(selected) {
+      var lines = ["# " + (this.currentCourse?.title || "课程摘要"), ""];
+      for (var i = 0; i < selected.length; i++) {
+        var lec = selected[i];
+        lines.push("## " + (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : ""));
+        lines.push("");
+        if (lec.summary) {
+          lines.push(lec.summary);
+          lines.push("");
+        }
+        lines.push("---");
+        lines.push("");
+      }
+      return lines.join("\n");
+    },
+
+    downloadSelectedMarkdown() {
+      var selected = this.getExportableLectures().filter(
+        function (lec) { return this.exportSelection[lec.sub_id]; }, this
       );
       if (!selected.length) {
-        this._toast("Please select at least one lecture", "error");
+        this._toast("请至少选择一节课程", "error");
         return;
       }
-      const creds = _loadCreds();
-      if (!creds?.token) {
-        this._toast("Not authenticated", "error");
+      var md = this._buildSelectedMarkdown(selected);
+      var blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = (this.currentCourse?.title || "course") + ".md";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      this._toast("已下载 " + selected.length + " 节课的 Markdown 文件", "success");
+    },
+
+    async exportSelectedToPdf() {
+      var selected = this.getExportableLectures().filter(
+        function (lec) { return this.exportSelection[lec.sub_id]; }, this
+      );
+      if (!selected.length) {
+        this._toast("请至少选择一节课程", "error");
         return;
       }
-      this.exportingPdf = true;
-      try {
-        const subIds = selected.map((lec) => String(lec.sub_id)).join(",");
-        await ICS.github.triggerExportWorkflow(
-          this.repoOwner, this.repoName, "main", creds.token,
-          this.currentCourse.course_id, "PDF", subIds
-        );
-        this.exportDialogOpen = false;
-        this._toast(
-          "已触发后台导出，PDF 将在 1-3 分钟内发送到 RECEIVER_EMAIL",
-          "success"
-        );
-      } catch (e) {
-        this._toast(e?.message || "Export failed", "error");
-      } finally {
-        this.exportingPdf = false;
+      var esc = function (s) {
+        return String(s || "").replace(/[&<>"]/g, function (c) {
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c];
+        });
+      };
+      var title = this.currentCourse?.title || "课程摘要";
+      var teacher = this.currentCourse?.teacher || "";
+      var tocItems = [];
+      var sectionsHtml = selected.map(function (lec, idx) {
+        var lecId = "lec-" + (idx + 1);
+        var lecTitle = (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
+        tocItems.push({ level: 1, id: lecId, text: (idx + 1) + ". " + lecTitle });
+
+        var tmp = document.createElement("div");
+        tmp.innerHTML = ICS.render.renderMarkdown(lec.summary || "");
+        var subIdx = 0;
+        tmp.querySelectorAll("h1, h2, h3").forEach(function (h) {
+          subIdx += 1;
+          var hid = lecId + "-h-" + subIdx;
+          h.id = hid;
+          var lv = h.tagName === "H3" ? 3 : 2;
+          tocItems.push({ level: lv, id: hid, text: h.textContent.trim() });
+        });
+        return '<section class="lecture-section">' +
+          '<h1 id="' + lecId + '" class="lecture-title">' + esc(lecTitle) + '</h1>' +
+          '<div class="lecture-body">' + tmp.innerHTML + '</div>' +
+          '</section>';
+      }).join("");
+
+      var tocHtml = tocItems.map(function (item) {
+        var cls = item.level === 1 ? "toc-l1" : (item.level === 2 ? "toc-l2" : "toc-l3");
+        return '<li class="' + cls + '"><a href="#' + item.id + '">' + esc(item.text) + '</a></li>';
+      }).join("");
+
+      var katexTags = Array.from(document.querySelectorAll('link[href*="katex"], script[src*="katex"]'))
+        .map(function (el) { return el.outerHTML; }).join("\n");
+
+      var printWin = window.open("", "_blank");
+      if (!printWin) {
+        this._toast("浏览器拦截了弹窗，请允许本站弹出窗口后重试", "error");
+        return;
       }
+      printWin.document.open();
+      printWin.document.write(
+        '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">' +
+        '<title>' + esc(title) + '</title>' +
+        katexTags +
+        '<style>' +
+        'body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;color:#1f2937;line-height:1.7;max-width:820px;margin:0 auto;padding:28px 36px;}' +
+        '.cover{border-bottom:2px solid #111827;padding-bottom:14px;margin-bottom:24px;}' +
+        '.cover h1{margin:0;font-size:26px;color:#111827;}' +
+        '.cover p{margin:6px 0 0;color:#6b7280;font-size:14px;}' +
+        '.toc{background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:16px 22px;margin-bottom:28px;page-break-after:always;}' +
+        '.toc h2{margin:0 0 10px;font-size:18px;color:#111827;}' +
+        '.toc ul{list-style:none;padding:0;margin:0;}' +
+        '.toc a{color:#1f2937;text-decoration:none;} .toc a:hover{text-decoration:underline;}' +
+        '.toc-l1{font-weight:600;margin-top:8px;font-size:14px;}' +
+        '.toc-l2{padding-left:18px;font-size:13px;color:#374151;margin-top:3px;}' +
+        '.toc-l3{padding-left:36px;font-size:12px;color:#6b7280;margin-top:2px;}' +
+        '.lecture-section{page-break-after:always;} .lecture-section:last-child{page-break-after:auto;}' +
+        '.lecture-title{font-size:21px;border-bottom:1px solid #d1d5db;padding-bottom:6px;margin:0 0 14px;color:#111827;}' +
+        '.lecture-body h1,.lecture-body h2{font-size:17px;margin-top:18px;color:#111827;}' +
+        '.lecture-body h3{font-size:15px;margin-top:14px;color:#1f2937;}' +
+        '.lecture-body pre{background:#f3f4f6;padding:10px 12px;border-radius:6px;overflow-x:auto;font-size:12px;}' +
+        '.lecture-body code{background:#f3f4f6;padding:1px 4px;border-radius:4px;font-size:90%;}' +
+        '.lecture-body blockquote{border-left:3px solid #93c5fd;margin:10px 0;padding:4px 12px;color:#4b5563;background:#eff6ff;}' +
+        '.lecture-body table{border-collapse:collapse;width:100%;margin:12px 0;font-size:13px;}' +
+        '.lecture-body th,.lecture-body td{border:1px solid #d1d5db;padding:6px 8px;text-align:left;}' +
+        '@media print{body{padding:0;max-width:none;} .toc{background:#fff;}}' +
+        '</style></head><body>' +
+        '<div class="cover"><h1>' + esc(title) + '</h1>' +
+        '<p>' + (teacher ? esc(teacher) + ' · ' : '') + '共 ' + selected.length + ' 节课次</p></div>' +
+        '<nav class="toc"><h2>目录 (Table of Contents)</h2><ul>' + tocHtml + '</ul></nav>' +
+        sectionsHtml +
+        '<script>window.addEventListener("load",function(){' +
+        'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}]});}catch(e){}}' +
+        'setTimeout(function(){window.print();},400);' +
+        '});</script></body></html>'
+      );
+      printWin.document.close();
+      this.exportDialogOpen = false;
     },
 
     async exportSelectedToClipboard() {

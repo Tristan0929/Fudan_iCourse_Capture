@@ -61,6 +61,22 @@ MODEL_PROVIDERS: list[dict] = [
             "gemini-3.8-flash",
         ],
     },
+    # 第三兜底：ModelScope（魔搭，用 DASHSCOPE_API_KEY 存魔搭 token）。排在 DeepSeek、
+    # Gemini 之后——只有前两家都失败才会用到，正常跑课走不到这里，不影响速度。
+    # 它和 Gemini 不在同一套服务器上：Gemini 大面积 503 时它多半还活着；且走另一条
+    # 审核链路，DeepSeek 官方接口拒掉的内容在这里有机会通过。
+    # 模型名以魔搭“模型库 → API-Inference”为准；若某个名失效（点“测试 API”报 404），
+    # 换成平台当前在售的名即可。没设 DASHSCOPE_API_KEY 时整条自动跳过。
+    {
+        "name": "modelscope",
+        "api_key_env": "DASHSCOPE_API_KEY",
+        "base_url_env": "DASHSCOPE_BASE_URL",
+        "default_base_url": "https://api-inference.modelscope.cn/v1/",
+        "models": [
+            "deepseek-ai/DeepSeek-V4-Pro-0813",
+            "deepseek-ai/DeepSeek-V4.1-Flash",
+        ],
+    },
     # 可选（来自上游）：两个兼容 OpenAI Chat Completions 的自定义端点，默认空 = 自动跳过。
     # 用法：在 default_base_url 填接口根地址（不含 /chat/completions），models 填实际模型 ID，
     # 并在 Secrets 里加 CUSTOM_PROVIDER_1_API_KEY / CUSTOM_PROVIDER_2_API_KEY。
@@ -76,18 +92,6 @@ MODEL_PROVIDERS: list[dict] = [
         "default_base_url": "",
         "models": [],
     },
-    # 可选：ModelScope 托管模型（需自行设置 DASHSCOPE_API_KEY）。默认不启用；
-    # 想用就取消注释，并把它放到期望的优先级位置。模型名以 ModelScope 平台为准。
-    # {
-    #     "name": "modelscope",
-    #     "api_key_env": "DASHSCOPE_API_KEY",
-    #     "base_url_env": "DASHSCOPE_BASE_URL",
-    #     "default_base_url": "https://api-inference.modelscope.cn/v1/",
-    #     "models": [
-    #         "deepseek-ai/DeepSeek-V3.2",
-    #         "ZhipuAI/GLM-5",
-    #     ],
-    # },
 ]
 
 

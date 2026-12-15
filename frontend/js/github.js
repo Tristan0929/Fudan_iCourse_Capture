@@ -462,6 +462,44 @@ async function _getLatestWorkflowRun(owner, repo, workflowFile, token) {
   };
 }
 
+// ── Recycle bin: trash.json on the `meta` branch ───────────────────────
+// The data branch is force-pushed wholesale by the DB workflows, so trash
+// state lives on a dedicated `meta` branch that nothing else rewrites.
+async function _getTrash(owner, repo, token) {
+  const url = `${_GH_API}/repos/${owner}/${repo}/contents/trash.json?ref=meta`;
+  const res = await fetch(url, { headers: _ghHeaders(token) });
+  if (res.status === 404) return { list: [], sha: null };
+  if (!res.ok) throw new Error(`读取垃圾桶失败 (${res.status})`);
+  const data = await res.json();
+  let list = [];
+  try {
+    list = JSON.parse(decodeURIComponent(escape(atob((data.content || "").replace(/\n/g, "")))));
+  } catch { list = []; }
+  if (!Array.isArray(list)) list = [];
+  return { list, sha: data.sha };
+}
+
+async function _putTrash(owner, repo, token, list, sha) {
+  const url = `${_GH_API}/repos/${owner}/${repo}/contents/trash.json`;
+  const body = {
+    message: "chore: update recycle-bin trash.json",
+    content: btoa(unescape(encodeURIComponent(JSON.stringify(list || [], null, 2) + "\n"))),
+    branch: "meta",
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(url, {
+    method: "PUT",
+    headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const b = await res.text().catch(() => "");
+    throw new Error(`写入垃圾桶失败 (${res.status}): ${b}`);
+  }
+  const data = await res.json();
+  return data.content ? data.content.sha : null;
+}
+
 window.ICS.github = {
   detectRepo: _detectRepo,
   getLatestCommitSha: _getLatestCommitSha,
@@ -481,4 +519,6 @@ window.ICS.github = {
   syncTrackedCoursesToDataBranch: _syncTrackedCoursesToDataBranch,
   triggerTestConfigWorkflow: _triggerTestConfigWorkflow,
   getLatestWorkflowRun: _getLatestWorkflowRun,
+  getTrash: _getTrash,
+  putTrash: _putTrash,
 };

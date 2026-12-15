@@ -1,0 +1,185 @@
+name: Trash GC (recycle bin)
+
+# Daily garbage collection for the frontend recycle bin.
+#
+# Courses the user moves to the trash are recorded in trash.json on the
+# `meta` branch as {course_id, title, trashed_at}.  This job deletes any
+# course whose trashed_at is older than the retention window (15 days)
+# from the database (data branch) and removes it from trash.json.
+#
+# trash.json lives on `meta` — a dedicated branch nothing else rewrites —
+# because the data branch is force-pushed wholesale by the DB workflows,
+# which would otherwise wipe it.
+
+on:
+  schedule:
+    - cron: "0 20 * * *" # 04:00 Beijing Time (well clear of check.yml at 16:29)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: db-reset
+  cancel-in-progress: false
+
+env:
+  RETENTION_DAYS: "15"
+
+jobs:
+  gc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read trash.json and compute expired courses
+        id: trash
+        run: |
+          git fetch origin meta --depth=1 2>/dev/null || true
+          if git cat-file -e origin/meta:trash.json 2>/dev/null; then
+            git show origin/meta:trash.json > trash_current.json
+          else
+            echo "[]" > trash_current.json
+          fi
+          python3 - <<'PY'
+          import json, os, datetime
+          days = int(os.environ.get("RETENTION_DAYS", "15"))
+          now = datetime.datetime.now(datetime.timezone.utc)
+          try:
+              items = json.load(open("trash_current.json"))
+              if not isinstance(items, list):
+                  items = []
+          except Exception:
+              items = []
+          expired = []
+          for it in items:
+              ts = str(it.get("trashed_at", ""))
+              try:
+                  t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                  if t.tzinfo is None:
+                      t = t.replace(tzinfo=datetime.timezone.utc)
+              except Exception:
+                  # Unparseable timestamp -> treat as fresh, keep it.
+                  continue
+              age_days = (now - t).total_seconds() / 86400
+              if age_days >= days:
+                  cid = str(it.get("course_id", "")).strip()
+                  if cid:
+                      expired.append(cid)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("expired_ids=%s\n" % ",".join(expired))
+              f.write("has_expired=%s\n" % ("true" if expired else "false"))
+          print("Expired course_ids:", expired or "(none)")
+          PY
+
+      - name: Install dependencies
+        if: steps.trash.outputs.has_expired == 'true'
+        run: |
+          pip install -r requirements.txt
+          pip install pycryptodome
+
+      - name: Fetch and decrypt database
+        if: steps.trash.outputs.has_expired == 'true'
+        env:
+          STUID: ${{ secrets.STUID }}
+          UISPSW: ${{ secrets.UISPSW }}
+        run: |
+          git fetch origin data --depth=1
+          mkdir -p data/sharded/shards
+          if git cat-file -e origin/data:data/icourse-index.enc 2>/dev/null; then
+            git show origin/data:data/icourse-index.enc > data/sharded/icourse-index.enc
+            shard_paths=$(git ls-tree -r --name-only origin/data | grep '^data/shards/' || true)
+            for path in $shard_paths; do
+              base=$(basename "$path")
+              git show "origin/data:$path" > "data/sharded/shards/$base"
+            done
+            python scripts/db_shard.py reassemble data/sharded data/icourse.db
+          else
+            echo "::error::No sharded database found on data branch."
+            exit 1
+          fi
+
+      - name: Delete expired courses
+        if: steps.trash.outputs.has_expired == 'true'
+        run: |
+          IFS=',' read -ra CIDS <<< "${{ steps.trash.outputs.expired_ids }}"
+          for cid in "${CIDS[@]}"; do
+            cid=$(echo "$cid" | xargs)
+            [ -z "$cid" ] && continue
+            count=$(sqlite3 data/icourse.db "SELECT COUNT(*) FROM lectures WHERE course_id='$cid'")
+            sqlite3 data/icourse.db "DELETE FROM ppt_pages WHERE sub_id IN (SELECT sub_id FROM lectures WHERE course_id='$cid')"
+            sqlite3 data/icourse.db "DELETE FROM lectures WHERE course_id='$cid'"
+            sqlite3 data/icourse.db "DELETE FROM courses WHERE course_id='$cid'"
+            echo "Removed expired course $cid ($count lecture(s))"
+          done
+
+      - name: Re-shard and push data branch
+        if: steps.trash.outputs.has_expired == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf data/sharded_out
+          mkdir -p data/sharded_out
+          python scripts/db_shard.py shard data/icourse.db data/sharded_out
+
+          rm -rf /tmp/db_deploy
+          mkdir -p /tmp/db_deploy/data/shards
+          cp data/sharded_out/icourse-index.enc /tmp/db_deploy/data/
+          cp data/sharded_out/shards/*.db.gz.enc /tmp/db_deploy/data/shards/
+          cd /tmp/db_deploy
+
+          git init -q
+          git checkout -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git commit -q -m "chore: trash GC — remove expired course(s) ${{ steps.trash.outputs.expired_ids }}"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git push --force origin data
+
+      - name: Prune expired entries from trash.json on meta branch
+        if: steps.trash.outputs.has_expired == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPIRED_IDS: ${{ steps.trash.outputs.expired_ids }}
+        run: |
+          # Re-read the CURRENT meta/trash.json (not the stale snapshot) so a
+          # course the user trashed in the meantime is never clobbered: we
+          # only drop the ids we actually deleted.
+          rm -rf /tmp/meta_up
+          git clone --depth 1 --branch meta \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" /tmp/meta_up
+          cd /tmp/meta_up
+          python3 - <<'PY'
+          import json, os
+          expired = set(x for x in os.environ["EXPIRED_IDS"].split(",") if x)
+          try:
+              items = json.load(open("trash.json"))
+              if not isinstance(items, list):
+                  items = []
+          except Exception:
+              items = []
+          kept = [it for it in items if str(it.get("course_id", "")).strip() not in expired]
+          with open("trash.json", "w") as f:
+              json.dump(kept, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add trash.json
+          git diff --cached --quiet || git commit -q -m "chore: trash GC — prune expired recycle-bin entries"
+          git push origin meta || true
+
+  request-cleanup:
+    needs: gc
+    if: ${{ always() }}
+    permissions:
+      actions: write
+    uses: ./.github/workflows/request-cleanup.yml

@@ -26,7 +26,7 @@
 
   <!-- Left: back arrow or logo -->
   <div class="flex items-center gap-2 min-w-0">
-    <button x-show="['lectures','detail','settings','subscriptions','agent'].includes(view)"
+    <button x-show="['lectures','detail','settings','subscriptions','agent','trash'].includes(view)"
             @click="goBack()" class="p-1 -ml-1 text-gray-600 hover:text-gray-900 flex-shrink-0">
       <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/>
@@ -98,6 +98,17 @@
       </svg>
       Settings
     </button>
+    <button @click="openTrash()"
+            class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors"
+            :class="view === 'trash'
+              ? 'bg-amber-50 text-amber-600'
+              : 'text-gray-500 hover:text-gray-800 hover:bg-gray-100'">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+      </svg>
+      垃圾桶
+    </button>
   </div>
 
   <!-- Right actions -->
@@ -121,7 +132,11 @@
     </button>
     <button x-show="view === 'lectures'" @click="openDeleteDialog()"
             class="text-sm bg-white text-red-500 border border-red-300 px-3 py-1.5 rounded-lg hover:bg-red-50">
-      删除
+      删除课次
+    </button>
+    <button x-show="view === 'lectures'" @click="moveCurrentCourseToTrash()" :disabled="trashBusy"
+            class="text-sm bg-white text-amber-600 border border-amber-300 px-3 py-1.5 rounded-lg hover:bg-amber-50 disabled:opacity-50">
+      移到垃圾桶
     </button>
     <!-- View toggle (detail view, desktop): cycle summary → transcript → PPT -->
     <button x-show="view === 'detail' && currentLecture"
@@ -133,7 +148,7 @@
 </header>
 
 <!-- Mobile bottom nav (hidden on desktop) -->
-<nav x-show="['courses','lectures','detail','search','settings','subscriptions','agent'].includes(view)"
+<nav x-show="['courses','lectures','detail','search','settings','subscriptions','agent','trash'].includes(view)"
      class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 safe-bottom z-30">
   <div class="flex justify-around py-2">
     <button @click="_go('courses')" class="flex flex-col items-center gap-0.5 px-2 sm:px-4 py-1"
@@ -176,6 +191,14 @@
         <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
       </svg>
       <span class="text-[10px]">Settings</span>
+    </button>
+    <button @click="openTrash()" class="flex flex-col items-center gap-0.5 px-2 sm:px-4 py-1"
+            :class="view === 'trash' ? 'text-amber-600' : 'text-gray-400'">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round"
+              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+      </svg>
+      <span class="text-[10px]">垃圾桶</span>
     </button>
   </div>
 </nav>
@@ -301,7 +324,7 @@
 
     <!-- Course cards -->
     <div class="space-y-3">
-      <template x-for="c in courses" :key="c.course_id">
+      <template x-for="c in visibleCourses" :key="c.course_id">
         <button @click="openCourse(c.course_id)"
                 class="w-full text-left bg-white rounded-xl shadow-sm border border-gray-100 p-4 hover:shadow-md transition-shadow active:bg-gray-50">
           <div class="flex items-start justify-between gap-3">
@@ -1108,6 +1131,50 @@
   </template>
   <p x-show="view === 'agent' && !agent" class="p-6 text-sm text-gray-500" role="status"
      x-text="agentError || '正在加载问答…'"></p>
+
+  <!-- ─── TRASH (recycle bin) ─── -->
+  <div x-show="view === 'trash'" class="view-enter max-w-2xl mx-auto p-4">
+    <div class="flex items-center justify-between mb-1">
+      <h2 class="text-lg font-semibold text-gray-800">垃圾桶</h2>
+      <button @click="loadTrash()" :disabled="trashBusy"
+              class="text-sm text-gray-500 hover:text-blue-600 disabled:opacity-50">刷新</button>
+    </div>
+    <p class="text-xs text-gray-500 mb-4">
+      课程移到这里后会从列表隐藏并停止每日追踪，保留 <span x-text="_TRASH_RETENTION_DAYS"></span> 天；期间可随时恢复，到期自动彻底删除。
+    </p>
+
+    <template x-if="trashList.length === 0">
+      <div class="text-center text-sm text-gray-400 py-16">垃圾桶是空的。</div>
+    </template>
+
+    <div class="space-y-3">
+      <template x-for="it in trashList" :key="it.course_id">
+        <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 min-w-0">
+                <h3 class="font-semibold text-gray-800 truncate" x-text="it.title || ('课程 ' + it.course_id)"></h3>
+                <span class="text-[11px] font-mono bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded flex-shrink-0" x-text="'#' + it.course_id"></span>
+              </div>
+              <p class="text-xs mt-1"
+                 :class="trashDaysLeft(it) <= 3 ? 'text-red-500' : 'text-gray-500'"
+                 x-text="'还剩 ' + trashDaysLeft(it) + ' 天自动删除'"></p>
+            </div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 flex-shrink-0">
+              <button @click="restoreFromTrash(it.course_id)" :disabled="trashBusy"
+                      class="text-sm bg-white text-blue-600 border border-blue-300 px-3 py-1.5 rounded-lg hover:bg-blue-50 disabled:opacity-50">
+                恢复
+              </button>
+              <button @click="purgeFromTrash(it.course_id)" :disabled="trashBusy"
+                      class="text-sm bg-white text-red-500 border border-red-300 px-3 py-1.5 rounded-lg hover:bg-red-50 disabled:opacity-50">
+                立即彻底删除
+              </button>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
 
 </main>
 

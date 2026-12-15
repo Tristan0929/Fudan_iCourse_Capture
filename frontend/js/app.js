@@ -283,6 +283,7 @@ document.addEventListener("alpine:init", () => {
     testApiBusy: false, testApiStatus: "", testApiUrl: "",
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
+    trashList: [], trashSha: null, trashedIds: {}, trashBusy: false,
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -369,6 +370,7 @@ document.addEventListener("alpine:init", () => {
 
         this.courses = this._sortCoursesByStar(ICS.db.getCourses());
         this.view = "courses";
+        this.loadTrash();  // fire-and-forget; hides trashed courses once loaded
       } catch (e) {
         this.error = e.message;
         this.view = "error";
@@ -1068,6 +1070,129 @@ document.addEventListener("alpine:init", () => {
         this._toast(e?.message || "删除失败", "error");
       } finally {
         this.deletingCourses = false;
+      }
+    },
+
+    // ── Recycle bin (trash) — course-level, 15-day retention ────────────
+    // trash.json lives on the `meta` branch (never force-pushed like data),
+    // listing {course_id, title, trashed_at}. Trashing hides the course in
+    // the UI and schedules deletion; a daily GC workflow purges >15d items.
+    get visibleCourses() {
+      var trashed = this.trashedIds || {};
+      return (this.courses || []).filter(function (c) { return !trashed[String(c.course_id)]; });
+    },
+    _rebuildTrashedIds() {
+      var m = {};
+      (this.trashList || []).forEach(function (it) { m[String(it.course_id)] = true; });
+      this.trashedIds = m;
+    },
+    async loadTrash() {
+      var creds = _loadCreds();
+      if (!creds?.token || !this.repoOwner || !this.repoName) return;
+      try {
+        var r = await ICS.github.getTrash(this.repoOwner, this.repoName, creds.token);
+        this.trashList = Array.isArray(r.list) ? r.list : [];
+        this.trashSha = r.sha;
+        this._rebuildTrashedIds();
+      } catch (e) {
+        // Non-fatal: if meta/trash.json can't be read, just show all courses.
+        console.warn("loadTrash failed:", e && e.message);
+      }
+    },
+    openTrash() {
+      this.navigate("trash");
+      this.loadTrash();
+    },
+    _TRASH_RETENTION_DAYS: 15,
+    trashDaysLeft(item) {
+      var t = Date.parse(item.trashed_at);
+      if (isNaN(t)) return this._TRASH_RETENTION_DAYS;
+      var elapsed = (Date.now() - t) / 86400000;
+      return Math.max(0, Math.ceil(this._TRASH_RETENTION_DAYS - elapsed));
+    },
+    _unsubscribeCourse(courseId) {
+      // Best-effort: drop the course from COURSE_IDS (write-only secret, so we
+      // re-PUT the full list minus this id using the local subscription cache)
+      // and mark it excluded so the subscription editor won't re-add it.
+      try {
+        var creds = _loadCreds();
+        if (!creds?.token) return;
+        var cacheKey = this._subscriptionCacheKey();
+        var cached = null;
+        try { cached = JSON.parse(localStorage.getItem(cacheKey) || "null"); } catch {}
+        var ids = (cached && Array.isArray(cached.ids)) ? cached.ids.map(String) : null;
+        if (ids && ids.indexOf(String(courseId)) !== -1) {
+          var remaining = ids.filter(function (x) { return String(x) !== String(courseId); });
+          ICS.github.setCourseIdsSecret(this.repoOwner, this.repoName, creds.token, remaining)
+            .catch(function () {});
+          localStorage.setItem(cacheKey, JSON.stringify({ ids: remaining, updatedAt: new Date().toISOString() }));
+        }
+        var ex = this._loadExcludedIds();
+        ex.add(String(courseId));
+        this._saveExcludedIds(ex);
+      } catch (e) { /* best-effort */ }
+    },
+    async moveCurrentCourseToTrash() {
+      if (this.trashBusy) return;
+      var course = this.currentCourse;
+      if (!course || !course.course_id) { this._toast("没有可移动的课程", "error"); return; }
+      var creds = _loadCreds();
+      if (!creds?.token) { this._toast("未登录或 PAT 缺失", "error"); return; }
+      if (!confirm("把《" + (course.title || course.course_id) + "》移到垃圾桶？\n\n会从列表隐藏并停止每日追踪，保留 " +
+        this._TRASH_RETENTION_DAYS + " 天，期间可随时恢复；" + this._TRASH_RETENTION_DAYS + " 天后自动彻底删除。")) return;
+      this.trashBusy = true;
+      try {
+        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(course.course_id); });
+        list.push({ course_id: String(course.course_id), title: course.title || "", trashed_at: new Date().toISOString() });
+        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
+        this.trashList = list;
+        this._rebuildTrashedIds();
+        this._unsubscribeCourse(course.course_id);
+        this._toast("已移到垃圾桶（保留 " + this._TRASH_RETENTION_DAYS + " 天）", "success");
+        this._go("courses");
+      } catch (e) {
+        this._toast(e?.message || "移到垃圾桶失败", "error");
+      } finally {
+        this.trashBusy = false;
+      }
+    },
+    async restoreFromTrash(courseId) {
+      if (this.trashBusy) return;
+      var creds = _loadCreds();
+      if (!creds?.token) { this._toast("未登录或 PAT 缺失", "error"); return; }
+      this.trashBusy = true;
+      try {
+        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(courseId); });
+        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
+        this.trashList = list;
+        this._rebuildTrashedIds();
+        this._toast("已恢复（如需重新追踪请到订阅里添加）", "success");
+      } catch (e) {
+        this._toast(e?.message || "恢复失败", "error");
+      } finally {
+        this.trashBusy = false;
+      }
+    },
+    async purgeFromTrash(courseId) {
+      if (this.trashBusy) return;
+      var creds = _loadCreds();
+      if (!creds?.token) { this._toast("未登录或 PAT 缺失", "error"); return; }
+      var item = (this.trashList || []).find(function (it) { return String(it.course_id) === String(courseId); });
+      if (!confirm("立即彻底删除《" + ((item && item.title) || courseId) + "》？\n\n会马上从远端数据库永久删除，不可恢复。")) return;
+      this.trashBusy = true;
+      try {
+        await ICS.github.triggerDeleteWorkflow(
+          this.repoOwner, this.repoName, "main", creds.token, [String(courseId)], null,
+        );
+        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(courseId); });
+        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
+        this.trashList = list;
+        this._rebuildTrashedIds();
+        this._toast("已触发彻底删除，数据将在几分钟内从远端清除", "success");
+      } catch (e) {
+        this._toast(e?.message || "删除失败", "error");
+      } finally {
+        this.trashBusy = false;
       }
     },
 

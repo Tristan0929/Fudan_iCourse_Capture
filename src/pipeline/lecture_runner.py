@@ -219,21 +219,6 @@ class LectureRunner:
         bandwidth) on audio that would just be killed in Phase H."""
         existing = self._db.get_lecture(sub_id)
         self._used_official = False
-        self._used_official = False
-        self._used_whisper = False
-        if force_official:
-            self._reporter.info(
-                "    [Fallback] Trying official transcript + PPT OCR..."
-            )
-            official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
-            if official is not None:
-                self._used_official = True
-                self._reporter.info("    [OK] Fallback to official transcript succeeded.")
-                return official
-            err_msg = "无 ffmpeg，无 official transcript"
-            self._db.update_error(sub_id, "transcribe", err_msg)
-            raise RuntimeError(err_msg)
-
         if existing and existing.get("transcript"):
             return False
         if config.USE_OFFICIAL_TRANSCRIPT:
@@ -285,6 +270,21 @@ class LectureRunner:
         when no video URL exists.  The manual option still prefers official
         subtitles before attempting video ASR.
         """
+        self._used_official = False
+        self._used_whisper = False
+        if force_official:
+            self._reporter.info(
+                "    [Fallback] Trying official transcript + PPT OCR..."
+            )
+            official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
+            if official is not None:
+                self._used_official = True
+                self._reporter.info("    [OK] Fallback to official transcript succeeded.")
+                return official
+            err_msg = "无 ffmpeg，无 official transcript"
+            self._db.update_error(sub_id, "transcribe", err_msg)
+            raise RuntimeError(err_msg)
+
         if existing and existing.get("transcript"):
             self._reporter.info(
                 f"    Transcript exists "

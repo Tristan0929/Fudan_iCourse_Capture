@@ -47,16 +47,18 @@ MODEL_PROVIDERS: list[dict] = [
         ],
     },
     # 兜底：Gemini。DeepSeek 触发内容风控（如 400 Content Exists Risk）
-    # 或整体不可用时自动接管。gemini-2.5-flash 为稳定可用名；
-    # gemini-flash-latest 是指向最新 flash 的别名（可选，自动跟进新版）。
+    # 或整体不可用时自动接管——学术政治/历史内容 DeepSeek 常拒，这里是主要救命稻草。
+    # 用滚动别名 gemini-flash-latest：它永远指向当前 Flash，Google 下线旧版时
+    # 不会 404（旧的 gemini-2.5-flash 已过时，正是它导致线上 404）。
+    # gemini-3.8-flash 为当前已 GA 的显式名，作为别名之外的二次兜底。
     {
         "name": "gemini",
         "api_key_env": "GEMINI_API_KEY",
         "base_url_env": "GEMINI_BASE_URL",
         "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "models": [
-            "gemini-2.5-flash",
             "gemini-flash-latest",
+            "gemini-3.8-flash",
         ],
     },
     # 可选（来自上游）：两个兼容 OpenAI Chat Completions 的自定义端点，默认空 = 自动跳过。

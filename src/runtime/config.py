@@ -150,9 +150,18 @@ ASR_BACKEND = os.environ.get("ASR_BACKEND", "sensevoice").strip().lower()
 ASR_NUM_THREADS = int(os.environ.get("ASR_NUM_THREADS", "4"))
 
 # ── Scheduler concurrency knobs.  All overridable via env. ────────────────
-# image_pool: image downloads are tiny and IO-bound, 20 saturates bandwidth
-# without hammering the iCourse server.
-IMAGE_WORKERS = int(os.environ.get("IMAGE_WORKERS", "20"))
+# image_pool: PPT image downloads.  Kept deliberately modest (6) rather than
+# maxing out bandwidth: the goal is to stay well under iCourse's rate-control
+# radar so a routine run never looks like a scraper and risks the account /
+# interface being throttled or blocked.  Raise IMAGE_WORKERS only if you know
+# the platform tolerates it.
+IMAGE_WORKERS = int(os.environ.get("IMAGE_WORKERS", "6"))
+# Polite delay (seconds) inserted between successive iCourse API calls in the
+# tight enumeration / pagination loops (term discovery, PPT paging, per-course
+# detail).  A small pause turns a burst of dozens of back-to-back requests
+# into a steady trickle, which is the single most effective guard against
+# tripping the platform's abuse detection.  Set to 0 to disable.
+API_PACING_DELAY = float(os.environ.get("API_PACING_DELAY", "0.6"))
 # OCR pool: pool size is the hard ceiling; a fixed BoundedSemaphore(OCR_MAX_TARGET)
 # gates live concurrency since RapidOCR is single-threaded CPU-bound.
 OCR_MAX_WORKERS = int(os.environ.get("OCR_MAX_WORKERS", "8"))

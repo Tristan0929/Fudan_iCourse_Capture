@@ -102,17 +102,32 @@ function _relativeTime(iso) {
   return new Date(iso).toLocaleDateString();
 }
 
+/* Escape HTML special chars so lecture/summary/transcript content can't
+   inject markup when the result is bound via x-html.  The search-result
+   snippet below is the one render path that does NOT go through
+   DOMPurify, so it must escape here itself. */
+function _escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+  });
+}
+
 function _highlightSnippet(text, query, radius) {
   radius = radius || 60;
   if (!text || !query) return "";
   const plain = ICS.render.plainSnippet(text, 99999);
   const idx = plain.toLowerCase().indexOf(query.toLowerCase());
-  if (idx === -1) return plain.slice(0, 120) + "...";
+  if (idx === -1) return _escapeHtml(plain.slice(0, 120)) + "...";
   const s = Math.max(0, idx - radius);
   const e = Math.min(plain.length, idx + query.length + radius);
   let snip = (s > 0 ? "..." : "") + plain.slice(s, e) + (e < plain.length ? "..." : "");
-  const re = new RegExp("(" + query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
-  return snip.replace(re, "<mark>$1</mark>");
+  // Escape the snippet FIRST, then highlight the (likewise-escaped) query
+  // match.  Escaping both sides keeps the match correct while making it
+  // impossible for content to smuggle a tag into the x-html binding.
+  const safeSnip = _escapeHtml(snip);
+  const safeQuery = _escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp("(" + safeQuery + ")", "gi");
+  return safeSnip.replace(re, "<mark>$1</mark>");
 }
 
 function _formatTimestamp(seconds) {

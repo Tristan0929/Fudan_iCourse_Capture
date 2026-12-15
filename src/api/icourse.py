@@ -224,6 +224,10 @@ class ICourseClient:
             if len(page_items) < per_page:
                 break
             page += 1
+            # Pace successive pages so a many-page lecture doesn't fire a
+            # rapid burst of requests at the platform.
+            if config.API_PACING_DELAY > 0:
+                time.sleep(config.API_PACING_DELAY)
         items.sort(key=lambda x: x["created_sec"])
         return items
 
@@ -272,6 +276,10 @@ class ICourseClient:
         """
         results: list[dict] = []
         for code in range(code_min, code_max + 1):
+            # Term discovery probes many codes back-to-back on every run;
+            # pace them so the scan is a trickle, not a burst.
+            if code > code_min and config.API_PACING_DELAY > 0:
+                time.sleep(config.API_PACING_DELAY)
             try:
                 resp = self.get_course_list(
                     term=str(code), page=1, per_page=1,
@@ -339,6 +347,9 @@ class ICourseClient:
 
         # Remaining pages 2 .. total_pages
         for page in range(2, total_pages + 1):
+            # Pace catalog pagination to avoid a request burst.
+            if config.API_PACING_DELAY > 0:
+                time.sleep(config.API_PACING_DELAY)
             result = self.get_course_list(
                 term=term, page=page, per_page=per_page,
             )

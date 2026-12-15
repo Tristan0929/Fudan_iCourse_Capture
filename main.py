@@ -202,7 +202,13 @@ def _push_db_checkpoint(sub_id: str) -> None:
         subprocess.run(["git", "push", "--force", "origin", "data"], cwd=deploy, check=True)
         print(f"  [Checkpoint] Saved lecture {sub_id} to data branch", flush=True)
     except Exception as e:
-        print(f"  [Checkpoint] Warning: failed to push checkpoint for {sub_id}: {e}", flush=True)
+        # Never let the token reach the (public) CI log: a failed subprocess
+        # stringifies its command, and the `git remote add` command embeds
+        # the token in the URL.  Scrub it before printing.
+        msg = str(e)
+        if token:
+            msg = msg.replace(token, "***")
+        print(f"  [Checkpoint] Warning: failed to push checkpoint for {sub_id}: {msg}", flush=True)
 
 
 def _drive_lectures(client: ICourseClient, db: Database,

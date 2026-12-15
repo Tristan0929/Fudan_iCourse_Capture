@@ -418,7 +418,7 @@ class Database:
             cur = self.conn.execute(r"""
                 UPDATE lectures
                 SET date = substr(sub_title, 1, 10)
-                WHERE sub_title GLOB '????-??-??*'
+                WHERE sub_title GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
                   AND date != substr(sub_title, 1, 10)
             """)
             return cur.rowcount or 0

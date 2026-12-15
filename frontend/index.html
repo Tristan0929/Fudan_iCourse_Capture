@@ -267,6 +267,21 @@
       <p x-show="setupError" x-text="setupError" class="text-sm text-red-600 bg-red-50 rounded-lg p-3"></p>
 
       <!-- Submit -->
+      
+      <div class="p-3 bg-gray-50 border border-gray-200 rounded-lg space-y-2 text-xs text-gray-700">
+        <label class="flex items-center justify-between cursor-pointer font-medium">
+          <span>开启每日自动追踪（可选）</span>
+          <input type="checkbox" x-model="autoTrackEnabled" class="rounded text-blue-600">
+        </label>
+        <div x-show="autoTrackEnabled" class="flex items-center justify-between gap-2 pt-1">
+          <span class="text-gray-500">每日运行时间（北京时间）</span>
+          <input type="time" x-model="autoTrackTime" class="px-2 py-1 border border-gray-300 rounded bg-white text-xs">
+        </div>
+        <p class="text-[11px] text-gray-500 leading-relaxed">
+          默认 21:15（已错开原作者 19:36 高峰）；登录后可在 Settings 随时开关或修改，关闭即刻生效。
+        </p>
+      </div>
+
       <button @click="testAndSave()" :disabled="setupTesting"
               class="w-full bg-blue-500 text-white py-2.5 rounded-lg font-medium hover:bg-blue-600 disabled:opacity-50 flex items-center justify-center gap-2">
         <div x-show="setupTesting" class="spinner !w-4 !h-4 !border-2 !border-white/30 !border-t-white"></div>
@@ -814,6 +829,39 @@
 
 
     <template x-if="agent">
+      
+    <div class="mt-6 pt-6 border-t border-gray-200 space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-semibold text-gray-900">每日自动追踪（定时运行）</h3>
+          <p class="text-xs text-gray-500 mt-0.5">每天检查一次已跟踪课程是否有新回放，关掉即刻停用。</p>
+        </div>
+        <button type="button" @click="loadAutoTrackSettings()"
+                class="text-xs text-blue-600 hover:underline">刷新状态</button>
+      </div>
+      <div class="p-3.5 bg-gray-50 border border-gray-200 rounded-lg space-y-3 text-sm">
+        <label class="flex items-center justify-between cursor-pointer">
+          <span class="font-medium text-gray-700">启用每日自动检查</span>
+          <input type="checkbox" x-model="autoTrackEnabled" class="w-4 h-4 rounded text-blue-600">
+        </label>
+        <div x-show="autoTrackEnabled" class="flex items-center justify-between gap-3">
+          <span class="text-xs text-gray-600">运行时间（北京时间）</span>
+          <input type="time" x-model="autoTrackTime"
+                 class="px-2.5 py-1 border border-gray-300 rounded bg-white text-xs">
+        </div>
+        <p class="text-xs text-gray-500 leading-relaxed">
+          建议错开 19:36 高峰（默认 21:15）；GitHub Actions 免费定时任务高峰期可能有 5–20 分钟延迟。若配置了 QQ 邮箱 Secrets 将自动发邮件，未配置则仅更新网页。
+        </p>
+        <div class="flex items-center gap-3">
+          <button type="button" @click="saveAutoTrackSettings()" :disabled="autoTrackBusy"
+                  class="px-3 py-1.5 bg-blue-600 text-white text-xs font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50">
+            <span x-text="autoTrackBusy ? '保存中…' : '保存定时设置并同步课表'"></span>
+          </button>
+          <span x-show="autoTrackStatus" x-text="autoTrackStatus" class="text-xs text-gray-600"></span>
+        </div>
+      </div>
+    </div>
+
       <form class="agent-settings" @submit.prevent="agent.save()">
         <h2 class="text-lg font-bold text-gray-800">课程问答</h2>
         <p class="text-xs text-gray-500">提问与用到的课程资料会发送到所选端点。</p>

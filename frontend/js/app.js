@@ -261,7 +261,7 @@ document.addEventListener("alpine:init", () => {
     setup: { token: "", stuid: "", uispsw: "" },
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
-    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots",
+    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots", autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
@@ -542,6 +542,73 @@ document.addEventListener("alpine:init", () => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       this._toast("已下载 " + selected.length + " 节课的 Markdown 文件", "success");
+    },
+
+    _collectLocalTrackedIds() {
+      var ids = [];
+      if (Array.isArray(this.trackedCourseIds)) ids = ids.concat(this.trackedCourseIds);
+      else if (Array.isArray(this.trackedIds)) ids = ids.concat(this.trackedIds);
+      else if (this.trackedCourses && typeof this.trackedCourses === "object") {
+        ids = ids.concat(Object.keys(this.trackedCourses).filter((k) => this.trackedCourses[k]));
+      }
+      if (!ids.length) {
+        try {
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i) || "";
+            if (/track/i.test(k)) {
+              var parsed = JSON.parse(localStorage.getItem(k) || "[]");
+              if (Array.isArray(parsed)) ids = ids.concat(parsed);
+            }
+          }
+        } catch (e) {}
+      }
+      return Array.from(new Set(ids.map(String).filter(Boolean)));
+    },
+
+    async loadAutoTrackSettings() {
+      if (!this.config?.token || !this.config?.owner || !this.config?.repo) return;
+      this.autoTrackBusy = true;
+      this.autoTrackStatus = "读取中…";
+      try {
+        var info = await ICS.github.getCheckWorkflowInfo(this.config.owner, this.config.repo, this.config.token);
+        this.autoTrackEnabled = info.state === "active";
+        this.autoTrackTime = await ICS.github.getCheckWorkflowTimeBJT(
+          this.config.owner, this.config.repo, this.config.codeBranch || "main", this.config.token
+        );
+        this.autoTrackStatus = this.autoTrackEnabled ? ("当前已开启 · " + this.autoTrackTime) : "当前已关闭";
+      } catch (e) {
+        this.autoTrackStatus = "读取失败：" + e.message;
+      } finally {
+        this.autoTrackBusy = false;
+      }
+    },
+
+    async saveAutoTrackSettings() {
+      if (!this.config?.token || !this.config?.owner || !this.config?.repo) {
+        this._toast("请先完成连接登录", "error");
+        return;
+      }
+      this.autoTrackBusy = true;
+      this.autoTrackStatus = "正在保存…";
+      try {
+        var owner = this.config.owner, repo = this.config.repo, token = this.config.token;
+        var branch = this.config.codeBranch || "main";
+        if (this.autoTrackEnabled) {
+          var tracked = this._collectLocalTrackedIds();
+          await ICS.github.syncTrackedCoursesToDataBranch(owner, repo, token, tracked);
+          await ICS.github.updateCheckWorkflowTimeBJT(owner, repo, branch, token, this.autoTrackTime);
+        }
+        await ICS.github.setCheckWorkflowEnabled(owner, repo, token, this.autoTrackEnabled);
+        this.autoTrackStatus = this.autoTrackEnabled
+          ? ("已开启（每日 " + this.autoTrackTime + "）")
+          : "已关闭（即刻生效）";
+        this._toast(this.autoTrackStatus, "success");
+      } catch (e) {
+        this.autoTrackStatus = "保存失败：" + e.message;
+        this._toast(this.autoTrackStatus, "error");
+      } finally {
+        this.autoTrackBusy = false;
+      }
     },
 
     async exportSelectedToPdf() {

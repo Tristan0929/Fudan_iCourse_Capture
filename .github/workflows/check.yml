@@ -2,6 +2,8 @@ name: iCourse Check
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '15 13 * * *' # 21:15 Beijing Time
 
 permissions:
   contents: write
@@ -13,6 +15,18 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Load tracked courses from data branch
+        id: load_tracked
+        run: |
+          TRACKED=""
+          if git fetch origin data --depth=1 2>/dev/null; then
+            RAW=$(git show origin/data:tracked_courses.json 2>/dev/null || true)
+            if [ -n "$RAW" ]; then
+              TRACKED=$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(",".join(str(x) for x in d if str(x).strip()))' "$RAW" 2>/dev/null || true)
+            fi
+          fi
+          echo "course_ids=$TRACKED" >> "$GITHUB_OUTPUT"
+          echo "Loaded tracked courses: ${TRACKED:-<none, fallback to secrets.COURSE_IDS>}"
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -172,7 +186,7 @@ jobs:
           StuId: ${{ secrets.STUID }}
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
-          COURSE_IDS: ${{ secrets.COURSE_IDS }}
+          COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
           CRAWL_TERM: ${{ secrets.CRAWL_TERM }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
@@ -192,12 +206,12 @@ jobs:
         env:
           STUID: ${{ secrets.STUID }}
           UISPSW: ${{ secrets.UISPSW }}
-          COURSE_IDS: ${{ secrets.COURSE_IDS }}
+          COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
           # Persisted by the sharder into meta('subscribed_course_ids')
           # so single_run.yml / delete_course.yml (which run with a
           # different or no COURSE_IDS) still know the user's real
           # subscription and don't reclassify everything as cold.
-          SUBSCRIBED_COURSE_IDS: ${{ secrets.COURSE_IDS }}
+          SUBSCRIBED_COURSE_IDS: ${{ steps.load_tracked.outputs.course_ids || secrets.COURSE_IDS }}
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

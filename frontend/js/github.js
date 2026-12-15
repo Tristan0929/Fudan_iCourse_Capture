@@ -330,6 +330,99 @@ async function _triggerExportWorkflow(
   throw new Error(`GitHub API error ${res.status}: ${body}`);
 }
 
+
+async function _getCheckWorkflowInfo(owner, repo, token) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/check.yml`;
+  const res = await fetch(url, { headers: _ghHeaders(token) });
+  if (!res.ok) throw new Error(`读取定时状态失败 (${res.status})`);
+  return await res.json();
+}
+
+async function _setCheckWorkflowEnabled(owner, repo, token, enabled) {
+  const action = enabled ? "enable" : "disable";
+  const url = `https://api.github.com/repos/${owner}/${repo}/actions/workflows/check.yml/${action}`;
+  const res = await fetch(url, { method: "PUT", headers: _ghHeaders(token) });
+  if (!res.ok && res.status !== 204) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`切换定时开关失败 (${res.status}): ${body}`);
+  }
+}
+
+async function _getCheckWorkflowTimeBJT(owner, repo, ref, token) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/.github/workflows/check.yml?ref=${encodeURIComponent(ref || "main")}`;
+  const res = await fetch(url, { headers: _ghHeaders(token) });
+  if (!res.ok) return "21:15";
+  const data = await res.json();
+  const content = decodeURIComponent(escape(atob((data.content || "").replace(/\n/g, ""))));
+  const m = content.match(/cron:\s*['"](\d+)\s+(\d+)\s+\*\s+\*\s+\*['"]/);
+  if (!m) return "21:15";
+  const min = Number(m[1]);
+  const utcHour = Number(m[2]);
+  const bjtHour = (utcHour + 8) % 24;
+  return String(bjtHour).padStart(2, "0") + ":" + String(min).padStart(2, "0");
+}
+
+async function _updateCheckWorkflowTimeBJT(owner, repo, ref, token, timeBJT) {
+  const parts = String(timeBJT || "21:15").split(":");
+  const bjtHour = Math.max(0, Math.min(23, parseInt(parts[0], 10) || 21));
+  const min = Math.max(0, Math.min(59, parseInt(parts[1], 10) || 15));
+  const utcHour = (bjtHour - 8 + 24) % 24;
+  const newCron = `${min} ${utcHour} * * *`;
+
+  const branch = ref || "main";
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/.github/workflows/check.yml`;
+  const getRes = await fetch(`${url}?ref=${encodeURIComponent(branch)}`, { headers: _ghHeaders(token) });
+  if (!getRes.ok) throw new Error(`读取 check.yml 失败 (${getRes.status})`);
+  const data = await getRes.json();
+  const content = decodeURIComponent(escape(atob((data.content || "").replace(/\n/g, ""))));
+  const updated = content.replace(
+    /cron:\s*['"][^'"]+['"][^\n]*/,
+    `cron: '${newCron}' # ${String(bjtHour).padStart(2, "0")}:${String(min).padStart(2, "0")} Beijing Time`
+  );
+  if (updated === content) return;
+
+  const putRes = await fetch(url, {
+    method: "PUT",
+    headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: `chore: set daily auto-track schedule to ${timeBJT} BJT`,
+      content: btoa(unescape(encodeURIComponent(updated))),
+      sha: data.sha,
+      branch,
+    }),
+  });
+  if (!putRes.ok) {
+    const body = await putRes.text().catch(() => "");
+    throw new Error(`更新定时时间失败 (${putRes.status}): ${body}`);
+  }
+}
+
+async function _syncTrackedCoursesToDataBranch(owner, repo, token, courseIds) {
+  const url = `https://api.github.com/repos/${owner}/${repo}/contents/tracked_courses.json`;
+  let sha = undefined;
+  const getRes = await fetch(`${url}?ref=data`, { headers: _ghHeaders(token) });
+  if (getRes.ok) {
+    const existing = await getRes.json();
+    sha = existing.sha;
+  }
+  const cleanIds = Array.from(new Set((courseIds || []).map(String).filter(Boolean)));
+  const bodyObj = {
+    message: "chore: sync tracked_courses.json from frontend",
+    content: btoa(unescape(encodeURIComponent(JSON.stringify(cleanIds, null, 2) + "\n"))),
+    branch: "data",
+  };
+  if (sha) bodyObj.sha = sha;
+  const putRes = await fetch(url, {
+    method: "PUT",
+    headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(bodyObj),
+  });
+  if (!putRes.ok) {
+    const body = await putRes.text().catch(() => "");
+    throw new Error(`同步跟踪列表到 data 分支失败 (${putRes.status}): ${body}`);
+  }
+}
+
 window.ICS.github = {
   detectRepo: _detectRepo,
   getLatestCommitSha: _getLatestCommitSha,
@@ -342,4 +435,9 @@ window.ICS.github = {
   putRepoSecret: _putRepoSecret,
   setCourseIdsSecret: _setCourseIdsSecret,
   getCourseIdsSecretInfo: _getCourseIdsSecretInfo,
+  getCheckWorkflowInfo: _getCheckWorkflowInfo,
+  setCheckWorkflowEnabled: _setCheckWorkflowEnabled,
+  getCheckWorkflowTimeBJT: _getCheckWorkflowTimeBJT,
+  updateCheckWorkflowTimeBJT: _updateCheckWorkflowTimeBJT,
+  syncTrackedCoursesToDataBranch: _syncTrackedCoursesToDataBranch,
 };

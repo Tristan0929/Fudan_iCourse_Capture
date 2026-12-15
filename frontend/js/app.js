@@ -547,6 +547,7 @@ document.addEventListener("alpine:init", () => {
 
     _collectLocalTrackedIds() {
       var ids = [];
+      if (Array.isArray(this.subscribedIds) && this.subscribedIds.length) ids = ids.concat(this.subscribedIds);
       if (Array.isArray(this.trackedCourseIds)) ids = ids.concat(this.trackedCourseIds);
       else if (Array.isArray(this.trackedIds)) ids = ids.concat(this.trackedIds);
       else if (this.trackedCourses && typeof this.trackedCourses === "object") {
@@ -567,14 +568,19 @@ document.addEventListener("alpine:init", () => {
     },
 
     async loadAutoTrackSettings() {
-      if (!this.config?.token || !this.config?.owner || !this.config?.repo) return;
+      var creds = _loadCreds();
+      var token = creds?.token || this.config?.token || "";
+      var owner = this.repoOwner || this.config?.owner || "";
+      var repo = this.repoName || this.config?.repo || "";
+      var branch = this.config?.codeBranch || "main";
+      if (!token || !owner || !repo) return;
       this.autoTrackBusy = true;
       this.autoTrackStatus = "读取中…";
       try {
-        var info = await ICS.github.getCheckWorkflowInfo(this.config.owner, this.config.repo, this.config.token);
+        var info = await ICS.github.getCheckWorkflowInfo(owner, repo, token);
         this.autoTrackEnabled = info.state === "active";
         this.autoTrackTime = await ICS.github.getCheckWorkflowTimeBJT(
-          this.config.owner, this.config.repo, this.config.codeBranch || "main", this.config.token
+          owner, repo, branch, token
         );
         this.autoTrackStatus = this.autoTrackEnabled ? ("当前已开启 · " + this.autoTrackTime) : "当前已关闭";
       } catch (e) {
@@ -585,18 +591,23 @@ document.addEventListener("alpine:init", () => {
     },
 
     async saveAutoTrackSettings() {
-      if (!this.config?.token || !this.config?.owner || !this.config?.repo) {
+      var creds = _loadCreds();
+      var token = creds?.token || this.config?.token || "";
+      var owner = this.repoOwner || this.config?.owner || "";
+      var repo = this.repoName || this.config?.repo || "";
+      var branch = this.config?.codeBranch || "main";
+      if (!token || !owner || !repo) {
         this._toast("请先完成连接登录", "error");
         return;
       }
       this.autoTrackBusy = true;
       this.autoTrackStatus = "正在保存…";
       try {
-        var owner = this.config.owner, repo = this.config.repo, token = this.config.token;
-        var branch = this.config.codeBranch || "main";
         if (this.autoTrackEnabled) {
           var tracked = this._collectLocalTrackedIds();
-          await ICS.github.syncTrackedCoursesToDataBranch(owner, repo, token, tracked);
+          if (tracked.length) {
+            await ICS.github.syncTrackedCoursesToDataBranch(owner, repo, token, tracked);
+          }
           await ICS.github.updateCheckWorkflowTimeBJT(owner, repo, branch, token, this.autoTrackTime);
         }
         await ICS.github.setCheckWorkflowEnabled(owner, repo, token, this.autoTrackEnabled);

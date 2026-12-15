@@ -229,22 +229,30 @@ def _drive_lectures(client: ICourseClient, db: Database,
             next_course, _, next_lec = all_lectures[i + 1]
             next_info = (next_course, str(next_lec["sub_id"]))
 
-        _check_session(client)
         try:
-            summary = runner.run(
-                course_id, course_title, lecture, next_info=next_info,
-            )
-            if summary:
-                email_items.append({
-                    "sub_id": sub_id,
-                    "course_title": course_title,
-                    "sub_title": lecture.get("sub_title", sub_id),
-                    "date": lecture.get("date", ""),
-                    "summary": summary,
-                })
-        except Exception:
-            reporter.lecture_error(sub_id)
-            traceback.print_exc()
+            max_run_attempts = 3
+            for attempt in range(1, max_run_attempts + 1):
+                _check_session(client)
+                try:
+                    summary = runner.run(
+                        course_id, course_title, lecture, next_info=next_info,
+                    )
+                    if summary:
+                        email_items.append({
+                            "sub_id": sub_id,
+                            "course_title": course_title,
+                            "sub_title": lecture.get("sub_title", sub_id),
+                            "date": lecture.get("date", ""),
+                            "summary": summary,
+                        })
+                    break
+                except Exception:
+                    reporter.lecture_error(sub_id)
+                    traceback.print_exc()
+                    scheduler.image_cache.discard(sub_id)
+                    scheduler.audio_downloader.release(sub_id)
+                    if attempt < max_run_attempts:
+                        time.sleep(2)
         finally:
             # Belt-and-braces: drop any lingering prefetch entry for this
             # lecture so we don't leak bytes if the runner crashed before

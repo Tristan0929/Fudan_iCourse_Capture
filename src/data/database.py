@@ -193,25 +193,18 @@ class Database:
         return {row["sub_id"] for row in rows}
 
     def get_unprocessed_lectures(self, course_id: str | None = None,
-                                  max_errors: int = 3) -> list[dict]:
-        """Return lectures that need (re-)processing.
-
-        Only returns lectures whose ``error_count`` is below *max_errors* —
-        a permanently-failing lecture (e.g. ``get-sub-info`` RuntimeError
-        for a removed recording) is abandoned after that many attempts
-        rather than clogging every workflow run.
-        """
-        query = (
-            "SELECT * FROM lectures"
-            " WHERE processed_at IS NULL"
-            "   AND (error_count IS NULL OR error_count < ?)"
-        )
-        params: tuple = (max_errors,)
+                                  max_errors: int | None = None) -> list[dict]:
+        """Return lectures that need (re-)processing in this run."""
+        query = "SELECT * FROM lectures WHERE processed_at IS NULL"
+        params: list = []
+        if max_errors is not None:
+            query += " AND (error_count IS NULL OR error_count < ?)"
+            params.append(max_errors)
         if course_id:
             query += " AND course_id = ?"
-            params = (max_errors, course_id)
+            params.append(course_id)
         with self._lock:
-            rows = self.conn.execute(query, params).fetchall()
+            rows = self.conn.execute(query, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
     def update_transcript(self, sub_id: str, transcript: str):

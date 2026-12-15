@@ -425,12 +425,14 @@ async function _syncTrackedCoursesToDataBranch(owner, repo, token, courseIds) {
 }
 
 // ── Config self-test (test_config.yml) ─────────────────────────────────
-async function _triggerTestConfigWorkflow(owner, repo, ref, token) {
+async function _triggerTestConfigWorkflow(owner, repo, ref, token, scope) {
   const url = `${_GH_API}/repos/${owner}/${repo}/actions/workflows/test_config.yml/dispatches`;
+  const reqBody = { ref: ref || "main" };
+  if (scope) reqBody.inputs = { scope: scope };
   const res = await fetch(url, {
     method: "POST",
     headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ ref: ref || "main" }),
+    body: JSON.stringify(reqBody),
   });
   if (res.status === 204) return;
   const body = await res.text().catch(() => "");

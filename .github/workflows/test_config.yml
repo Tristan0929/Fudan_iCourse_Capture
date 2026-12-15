@@ -5,6 +5,13 @@ name: Test Config
 # 只发一封极简自测邮件到收件地址。整个 job 成功=配置通过，失败=有问题（看日志的 [FAIL]）。
 on:
   workflow_dispatch:
+    inputs:
+      scope:
+        description: "测试范围：llm（只测 API）/ email（只测邮箱）/ both（都测）"
+        required: false
+        default: "both"
+        type: choice
+        options: [both, llm, email]
 
 jobs:
   selftest:
@@ -37,4 +44,10 @@ jobs:
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           RECEIVER_EMAIL: ${{ secrets.RECEIVER_EMAIL }}
-        run: python -u scripts/selftest.py
+          SCOPE: ${{ inputs.scope }}
+        run: |
+          if [ "$SCOPE" = "llm" ] || [ "$SCOPE" = "email" ]; then
+            python -u scripts/selftest.py --only "$SCOPE"
+          else
+            python -u scripts/selftest.py
+          fi

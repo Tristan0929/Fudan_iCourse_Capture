@@ -277,7 +277,8 @@ document.addEventListener("alpine:init", () => {
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
     exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots", autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
-    testBusy: false, testStatus: "", testRunUrl: "",
+    testApiBusy: false, testApiStatus: "", testApiUrl: "",
+    testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
@@ -639,9 +640,12 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    // ── Config self-test: run LLM + email check in the cloud and report ──
-    async testConfig() {
-      if (this.testBusy) return;
+    // ── Config self-test: run LLM / email check in the cloud and report ──
+    testApi() { return this._runConfigTest("llm", "Api"); },
+    testEmail() { return this._runConfigTest("email", "Email"); },
+    async _runConfigTest(scope, key) {
+      var busyK = "test" + key + "Busy", statusK = "test" + key + "Status", urlK = "test" + key + "Url";
+      if (this[busyK]) return;
       var creds = _loadCreds();
       var token = creds?.token || this.config?.token || "";
       var owner = this.repoOwner || this.config?.owner || "";
@@ -651,13 +655,13 @@ document.addEventListener("alpine:init", () => {
         this._toast("请先完成连接登录", "error");
         return;
       }
-      this.testBusy = true;
-      this.testRunUrl = "";
-      this.testStatus = "正在触发自测…";
+      this[busyK] = true;
+      this[urlK] = "";
+      this[statusK] = "正在触发…";
       try {
         var since = Date.now() - 10000; // tolerate minor clock skew
-        await ICS.github.triggerTestConfigWorkflow(owner, repo, branch, token);
-        this.testStatus = "已触发，等待云端运行…（约 1–2 分钟）";
+        await ICS.github.triggerTestConfigWorkflow(owner, repo, branch, token, scope);
+        this[statusK] = "已触发，等待云端运行…（约 1–2 分钟）";
         var run = null;
         for (var i = 0; i < 60; i++) {           // poll up to ~3 min
           await new Promise(function (r) { setTimeout(r, 3000); });
@@ -668,27 +672,29 @@ document.addEventListener("alpine:init", () => {
           if (!latest) continue;
           if (new Date(latest.created_at).getTime() < since) continue; // old run
           run = latest;
-          this.testRunUrl = latest.html_url || "";
+          this[urlK] = latest.html_url || "";
           if (latest.status === "completed") break;
-          this.testStatus = "云端运行中…";
+          this[statusK] = "云端运行中…";
         }
         if (!run || run.status !== "completed") {
-          this.testStatus = "等待超时，请稍后到 Actions 查看本次结果。";
-          this._toast(this.testStatus, "error");
+          this[statusK] = "等待超时，请稍后到 Actions 查看本次结果。";
+          this._toast(this[statusK], "error");
           return;
         }
         if (run.conclusion === "success") {
-          this.testStatus = "✅ 配置可用：LLM 正常；邮箱若已配置也已发出一封测试邮件（去邮箱确认收到）。";
-          this._toast("配置测试通过 ✅", "success");
+          this[statusK] = scope === "email"
+            ? "✅ 邮箱可用：登录成功，并已发出一封测试邮件（去收件箱/垃圾箱确认收到）。"
+            : "✅ API 可用：至少一个模型能用。详情（含各模型/Gemini 是否 503）见运行日志。";
+          this._toast("测试通过 ✅", "success");
         } else {
-          this.testStatus = "❌ 存在问题（" + (run.conclusion || "失败") + "）。点下方链接看日志里的 [FAIL] 行。";
-          this._toast("配置测试未通过 ❌", "error");
+          this[statusK] = "❌ 未通过（" + (run.conclusion || "失败") + "）。点下方链接看日志里的 [FAIL] 行。";
+          this._toast("测试未通过 ❌", "error");
         }
       } catch (e) {
-        this.testStatus = "触发失败：" + (e?.message || e);
-        this._toast(this.testStatus, "error");
+        this[statusK] = "触发失败：" + (e?.message || e);
+        this._toast(this[statusK], "error");
       } finally {
-        this.testBusy = false;
+        this[busyK] = false;
       }
     },
 

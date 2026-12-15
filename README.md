@@ -45,7 +45,11 @@
 | `UIS_TOTP_SECRET` | ✅ | UIS 二次验证动态口令密钥（OTP） | 详见[原作者教程](https://github.com/LeafCreeper/Fudan_iCourse_Subscriber) |
 | `DEEPSEEK_API_KEY` | ✅ | 主力 AI 摘要模型（DeepSeek） | 前往 [DeepSeek 开放平台](https://platform.deepseek.com/) 创建 |
 | `GEMINI_API_KEY` | ⬜ | 备用兜底模型（强烈建议配置） | 前往 [Google AI Studio](https://aistudio.google.com/apikey) 免费创建 `AIza...` 密钥；DeepSeek 触发风控时自动接管 |
-| `SMTP_EMAIL` / `SMTP_PASSWORD` | ⬜ | 可选：QQ 邮箱推送配置 | 仅在开启「每日自动追踪」且希望收邮件时按原作者教程填写；不填则静默跳过发邮件，网页照常更新 |
+| `SMTP_EMAIL` | ⬜ | 可选：发件人邮箱（QQ 邮箱） | 仅在开启「每日自动追踪」且希望收邮件时填写，例如 `123456@qq.com` |
+| `SMTP_PASSWORD` | ⬜ | 可选：QQ 邮箱 SMTP 授权码 | 在 QQ 邮箱「设置 → 账户 → POP3/IMAP/SMTP」中开启并生成的 16 位授权码（非登录密码） |
+| `RECEIVER_EMAIL` | ⬜ | 可选：收件人邮箱 | 接收课程笔记推送的邮箱，可与发件邮箱相同；三项均不填则静默跳过发邮件，网页照常更新 |
+
+> 注：GitHub Secrets 名称**不区分大小写**（例如 `STUID` 与 `StuId` 完全等效）。
 
 ---
 

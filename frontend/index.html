@@ -365,6 +365,8 @@
                           lec.state === 'novideo' ? 'No Video' :
                           lec.state === 'skipped' ? 'No Content' :
                           'Failed: ' + (lec.error_stage || 'unknown')"></span>
+                <span x-show="lec.state === 'ready' && lec.summary_model && lec.summary_model.includes('官方字幕')"
+                      class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">官方字幕</span>
             </div>
           </div>
           <!-- Preview snippet for ready lectures -->

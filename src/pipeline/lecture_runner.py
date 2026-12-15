@@ -218,6 +218,7 @@ class LectureRunner:
         prefetching from spending a download slot (and a full lecture of
         bandwidth) on audio that would just be killed in Phase H."""
         existing = self._db.get_lecture(sub_id)
+        self._used_official = False
         if existing and existing.get("transcript"):
             return False
         if config.USE_OFFICIAL_TRANSCRIPT:
@@ -282,6 +283,7 @@ class LectureRunner:
         if config.USE_OFFICIAL_TRANSCRIPT:
             official = self._try_official_transcript(sub_id)
             if official is not None:
+                self._used_official = True
                 return official
 
         # Pull the audio handle.  ``schedule`` is idempotent — usually the
@@ -302,7 +304,8 @@ class LectureRunner:
                 )
                 official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
                 if official is not None:
-                    return official
+                    self._used_official = True
+                return official
             # AudioDownloader returns None when get_video_url() returned
             # None — i.e. the lecture has no playable video, and the
             # official transcript is unavailable or incomplete.  Record an
@@ -341,8 +344,17 @@ class LectureRunner:
             self._reporter.info(
                 f"    [FAIL] Transcription error: {type(e).__name__}: {e}"
             )
-            self._db.update_error(sub_id, "transcribe", str(e))
             self._release_audio(sub_id)
+            self._reporter.info(
+                "    [Fallback] ffmpeg failed, trying official transcript..."
+            )
+            official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
+            if official is not None:
+                self._reporter.info("    [OK] Fallback to official transcript succeeded.")
+                self._used_official = True
+                return official
+            err_msg = f"无 ffmpeg，无 official transcript ({e})"
+            self._db.update_error(sub_id, "transcribe", err_msg)
             raise
 
         self._db.update_transcript(sub_id, transcript)
@@ -421,6 +433,8 @@ class LectureRunner:
             self._reporter.info(
                 f"    [OK] Summary by {model_used}: {len(summary)} chars"
             )
+            if getattr(self, "_used_official", False) and "(官方字幕)" not in str(model_used):
+                model_used = f"{model_used} (官方字幕)"
             self._db.update_summary(sub_id, summary, model_used)
             return summary
         except Exception as e:

@@ -2,9 +2,32 @@
 
 import time
 
+import openai
 from openai import OpenAI
 
 from src.runtime import config
+
+# Retry transient provider errors (overload / rate / network) a few times
+# before falling back to the next model. Gemini especially returns a lot of
+# 503 ServiceUnavailable under load; a short backoff recovers most of them.
+_MAX_ATTEMPTS = 3
+_RETRY_BACKOFF_SEC = 4.0
+
+_TRANSIENT_EXC = (
+    openai.APITimeoutError,
+    openai.APIConnectionError,
+    openai.RateLimitError,        # 429 TooManyRequests
+    openai.InternalServerError,   # 500 / 502 / 503 / 504
+)
+
+
+def _is_transient(e: Exception) -> bool:
+    """A transient error is worth retrying the SAME model; a non-transient
+    one (400 content risk, 404 missing model) should fall through at once."""
+    if isinstance(e, _TRANSIENT_EXC):
+        return True
+    code = getattr(e, "status_code", None)
+    return code in (429, 500, 502, 503, 504)
 
 SYSTEM_PROMPT= r"""你是一个专业的课程助教。你的任务是根据用户提供的课程录音文本和ppt文字ocr部分，生成用于学生自学和期末复习的详细笔记。
 1. **直接输出**：不要包含任何"好的"、"没问题"、"以下是总结"等客套话，不要输出全局课程名称大标题（由系统自动生成），直接开始总结即可。
@@ -195,13 +218,25 @@ class Summarizer:
             client = self._clients[provider["name"]]
             for model in provider["models"]:
                 model_id = f"{provider['name']}/{model}"
-                try:
-                    result = self._call_llm(client, model, title, content)
-                    return (result, model_id)
-                except Exception as e:
-                    print(f"[Summarizer] {model_id} failed: "
-                          f"{type(e).__name__}: {e}")
-                    errors.append(f"{model_id}: {e}")
+                for attempt in range(1, _MAX_ATTEMPTS + 1):
+                    try:
+                        result = self._call_llm(client, model, title, content)
+                        return (result, model_id)
+                    except Exception as e:
+                        # Retry the same model on transient errors (503/429/
+                        # timeout) with backoff; otherwise fall straight
+                        # through to the next model.
+                        if _is_transient(e) and attempt < _MAX_ATTEMPTS:
+                            wait = _RETRY_BACKOFF_SEC * (2 ** (attempt - 1))
+                            print(f"[Summarizer] {model_id} transient "
+                                  f"{type(e).__name__} (attempt {attempt}/"
+                                  f"{_MAX_ATTEMPTS}), retrying in {wait:.0f}s")
+                            time.sleep(wait)
+                            continue
+                        print(f"[Summarizer] {model_id} failed: "
+                              f"{type(e).__name__}: {e}")
+                        errors.append(f"{model_id}: {e}")
+                        break  # give up on this model, try the next one
 
         raise RuntimeError(
             "All LLM models failed:\n" + "\n".join(errors)

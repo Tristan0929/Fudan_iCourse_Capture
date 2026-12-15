@@ -276,7 +276,10 @@ document.addEventListener("alpine:init", () => {
     setup: { token: "", stuid: "", uispsw: "" },
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
-    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots", autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
+    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots",
+    exportOptSummary: true, exportOptTranscript: false, exportOptPpt: false,
+    exportModeSeparate: true, exportModeCombined: true, exportingZip: false,
+    autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
     testApiBusy: false, testApiStatus: "", testApiUrl: "",
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
@@ -500,7 +503,8 @@ document.addEventListener("alpine:init", () => {
     formatPptTimestamp(sec) { return _formatTimestamp(sec); },
 
     getExportableLectures() {
-      return (this.lectures || []).filter((lec) => lec.summary && lec.summary.trim());
+      return (this.lectures || []).filter((lec) =>
+        (lec.summary && lec.summary.trim()) || lec.has_transcript || lec.has_ocr);
     },
     openExportDialog() {
       const list = this.getExportableLectures();
@@ -543,7 +547,7 @@ document.addEventListener("alpine:init", () => {
 
     downloadSelectedMarkdown() {
       var selected = this.getExportableLectures().filter(
-        function (lec) { return this.exportSelection[lec.sub_id]; }, this
+        function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
       );
       if (!selected.length) {
         this._toast("请至少选择一节课程", "error");
@@ -560,6 +564,107 @@ document.addEventListener("alpine:init", () => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       this._toast("已下载 " + selected.length + " 节课的 Markdown 文件", "success");
+    },
+
+    // ── ZIP export: summary(.md) / transcript(.txt) / ppt-ocr(.txt) ──────
+    _safeName(s) {
+      return String(s || "").replace(/[\/\\:*?"<>|\n\r\t]+/g, "_")
+        .replace(/\s+/g, " ").trim().slice(0, 120) || "untitled";
+    },
+    _lectureBase(lec) {
+      return this._safeName((lec.date ? lec.date + "_" : "") + (lec.sub_title || lec.sub_id));
+    },
+    _lectureHeading(lec) {
+      return (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
+    },
+    _summaryMdFor(lec) {
+      if (!lec.summary || !lec.summary.trim()) return null;
+      return "# " + this._lectureHeading(lec) + "\n\n" + lec.summary.trim() + "\n";
+    },
+    _transcriptTxtFor(lec) {
+      var full = ICS.db.getLecture(lec.sub_id);
+      var t = full && full.transcript ? String(full.transcript).trim() : "";
+      if (!t) return null;
+      var head = this._lectureHeading(lec);
+      return head + "\n" + "=".repeat(24) + "\n\n" + t + "\n";
+    },
+    _pptTxtFor(lec) {
+      var pages = ICS.db.getPptPages(lec.sub_id) || [];
+      if (!pages.length) return null;
+      var parts = [this._lectureHeading(lec) + "\n" + "=".repeat(24) + "\n"];
+      for (var i = 0; i < pages.length; i++) {
+        var p = pages[i];
+        var ts = this.formatPptTimestamp(p.created_sec || 0);
+        parts.push("----- 第 " + p.page_num + " 页 (" + ts + ") -----\n" + String(p.text || "").trim());
+      }
+      return parts.join("\n\n") + "\n";
+    },
+    async exportZip() {
+      if (this.exportingZip) return;
+      if (typeof JSZip === "undefined") {
+        this._toast("打包库未加载，请刷新页面后重试", "error");
+        return;
+      }
+      var selected = this.getExportableLectures().filter(
+        function (lec) { return this.exportSelection[lec.sub_id]; }, this
+      );
+      if (!selected.length) { this._toast("请至少选择一节课程", "error"); return; }
+
+      var types = [];
+      if (this.exportOptSummary) types.push({ dir: "摘要", ext: ".md", build: this._summaryMdFor.bind(this) });
+      if (this.exportOptTranscript) types.push({ dir: "逐字稿", ext: ".txt", build: this._transcriptTxtFor.bind(this) });
+      if (this.exportOptPpt) types.push({ dir: "PPT识别", ext: ".txt", build: this._pptTxtFor.bind(this) });
+      if (!types.length) { this._toast("请至少选择一种内容（摘要 / 逐字稿 / PPT）", "error"); return; }
+      if (!this.exportModeSeparate && !this.exportModeCombined) {
+        this._toast("请选择打包方式（分开 / 合并 至少一种）", "error"); return;
+      }
+
+      this.exportingZip = true;
+      try {
+        var courseTitle = this.currentCourse?.title || "course";
+        var zip = new JSZip();
+        var totalFiles = 0;
+        for (var t = 0; t < types.length; t++) {
+          var ty = types[t];
+          var folder = zip.folder(ty.dir);
+          var combinedParts = [];
+          for (var i = 0; i < selected.length; i++) {
+            var lec = selected[i];
+            var content = ty.build(lec);
+            if (!content) continue;      // this lecture lacks this content
+            if (this.exportModeSeparate) {
+              folder.file(String(i + 1).padStart(2, "0") + "_" + this._lectureBase(lec) + ty.ext, content);
+              totalFiles++;
+            }
+            if (this.exportModeCombined) combinedParts.push(content.trim());
+          }
+          if (this.exportModeCombined && combinedParts.length) {
+            var sep = ty.ext === ".md" ? "\n\n---\n\n" : "\n\n\n";
+            var header = (ty.ext === ".md" ? "# " : "") + courseTitle + " · " + ty.dir + "（合订）\n\n";
+            folder.file("00_合订_" + ty.dir + ty.ext, header + combinedParts.join(sep) + "\n");
+            totalFiles++;
+          }
+        }
+        if (!totalFiles) {
+          this._toast("所选课程没有对应的可导出内容", "error");
+          return;
+        }
+        var blob = await zip.generateAsync({ type: "blob" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = this._safeName(courseTitle) + "_导出.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        this._toast("已打包下载 " + totalFiles + " 个文件", "success");
+        this.exportDialogOpen = false;
+      } catch (e) {
+        this._toast("打包失败：" + (e?.message || e), "error");
+      } finally {
+        this.exportingZip = false;
+      }
     },
 
     _collectLocalTrackedIds() {
@@ -700,7 +805,7 @@ document.addEventListener("alpine:init", () => {
 
     async exportSelectedToPdf() {
       var selected = this.getExportableLectures().filter(
-        function (lec) { return this.exportSelection[lec.sub_id]; }, this
+        function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
       );
       if (!selected.length) {
         this._toast("请至少选择一节课程", "error");
@@ -874,7 +979,7 @@ document.addEventListener("alpine:init", () => {
       // Client-side markdown export: concatenate transcript + summary
       // for selected lectures and copy to clipboard.  No server needed.
       var selected = this.getExportableLectures().filter(
-        function (lec) { return this.exportSelection[lec.sub_id]; }, this
+        function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
       );
       if (!selected.length) {
         this._toast("请至少选择一节课程", "error");

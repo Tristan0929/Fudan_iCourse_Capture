@@ -1171,7 +1171,7 @@
      @click.self="closeExportDialog()">
   <div class="w-full max-w-2xl bg-white rounded-xl shadow-xl max-h-[85vh] flex flex-col">
     <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200">
-      <h3 class="font-semibold text-gray-800">导出课程摘要</h3>
+      <h3 class="font-semibold text-gray-800">导出课程内容</h3>
       <button @click="closeExportDialog()" class="text-gray-400 hover:text-gray-600 text-sm">关闭</button>
     </div>
 
@@ -1198,8 +1198,41 @@
         </label>
       </template>
       <p x-show="getExportableLectures().length === 0" class="text-sm text-gray-500 text-center py-8">
-        当前课程暂无可导出的摘要。
+        当前课程暂无可导出的内容。
       </p>
+    </div>
+
+    <div class="px-4 py-3 border-t border-gray-100 space-y-3 text-sm">
+      <div>
+        <p class="text-xs font-medium text-gray-600 mb-1.5">导出内容（打包为 ZIP）</p>
+        <div class="flex flex-wrap gap-x-5 gap-y-2">
+          <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+            <input type="checkbox" x-model="exportOptSummary" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+            <span>摘要 <span class="text-xs text-gray-400">.md</span></span>
+          </label>
+          <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+            <input type="checkbox" x-model="exportOptTranscript" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+            <span>逐字稿 <span class="text-xs text-gray-400">.txt</span></span>
+          </label>
+          <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+            <input type="checkbox" x-model="exportOptPpt" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+            <span>PPT识别 <span class="text-xs text-gray-400">.txt</span></span>
+          </label>
+        </div>
+      </div>
+      <div>
+        <p class="text-xs font-medium text-gray-600 mb-1.5">打包方式（可都选）</p>
+        <div class="flex flex-wrap gap-x-5 gap-y-2">
+          <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+            <input type="checkbox" x-model="exportModeSeparate" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+            <span>分开（每节课一份）</span>
+          </label>
+          <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+            <input type="checkbox" x-model="exportModeCombined" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+            <span>合并（汇总一份）</span>
+          </label>
+        </div>
+      </div>
     </div>
 
     <div class="px-4 py-2.5 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center gap-3 text-xs text-gray-700">
@@ -1219,27 +1252,27 @@
     </div>
 
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed space-y-1">
-      <p>[MD] <strong>复制 / 下载 .md</strong>：纯前端导出所选课次原始 Markdown，适合直接导入 Obsidian。</p>
-      <p>[PDF] <strong>导出 PDF（带目录）</strong>：纯前端生成带可点击目录（TOC）与公式排版的打印页，选择「存储为 PDF」即可。</p>
+      <p>[ZIP] <strong>打包下载</strong>：按上面选的内容与打包方式，纯前端生成一个 zip（分文件夹，分开+合并都在）。数据不离开浏览器。</p>
+      <p>[PDF] <strong>导出 PDF（带目录）</strong>：仅摘要，生成带目录与公式排版的打印页，选「存储为 PDF」即可（合订一整本，需手动点）。</p>
     </div>
 
-    <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">
+    <div class="px-4 py-3 border-t border-gray-100 flex flex-wrap justify-end gap-2">
       <button @click="closeExportDialog()"
-              :disabled="exportingPdf"
+              :disabled="exportingPdf || exportingZip"
               class="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-50">
         取消
       </button>
       <button @click="exportSelectedToClipboard()"
               class="px-4 py-2 text-sm rounded-lg border border-green-300 text-green-700 hover:bg-green-50">
-        复制 Markdown
-      </button>
-      <button @click="downloadSelectedMarkdown()"
-              class="px-4 py-2 text-sm rounded-lg border border-emerald-400 text-emerald-700 hover:bg-emerald-50">
-        下载 .md
+        复制摘要 Markdown
       </button>
       <button @click="exportSelectedToPdf()"
-              class="px-4 py-2 text-sm rounded-lg bg-blue-500 text-white hover:bg-blue-600">
-        导出 PDF（带目录）
+              class="px-4 py-2 text-sm rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50">
+        导出摘要 PDF
+      </button>
+      <button @click="exportZip()" :disabled="exportingZip"
+              class="px-4 py-2 text-sm rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">
+        <span x-text="exportingZip ? '打包中…' : '打包下载 ZIP'"></span>
       </button>
 
     </div>
@@ -1257,6 +1290,10 @@
      ╚══════════════════════════════════════╝ -->
 <!-- sql.js (provides window.initSqlJs) -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.12.0/sql-wasm.js"></script>
+<!-- JSZip (provides window.JSZip) — client-side zip packaging for exports -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"
+        integrity="sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG"
+        crossorigin="anonymous"></script>
 <!-- marked.js (provides window.marked) -->
 <script src="https://cdn.jsdelivr.net/npm/marked@15/marked.min.js"></script>
 <!-- DOMPurify (provides window.DOMPurify) -->

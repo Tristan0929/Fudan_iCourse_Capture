@@ -197,11 +197,18 @@ function _lectureOrderKey(subTitle) {
 function _getLectures(courseId) {
   const rows = _queryAll(`
     SELECT sub_id, sub_title, date, summary, processed_at,
-           error_stage, error_msg, summary_model, transcript
+           error_stage, error_msg, summary_model, transcript,
+           (transcript IS NOT NULL AND transcript != '') AS has_transcript,
+           EXISTS(SELECT 1 FROM ppt_pages p
+                  WHERE p.sub_id = lectures.sub_id AND p.ocr_status = 'done'
+                    AND p.text IS NOT NULL AND p.text != '') AS has_ocr
     FROM lectures WHERE course_id = ?
   `, [courseId]);
   return _sortLectureRows(rows).map((r) => {
     r.state = _deriveState(r);
+    // Lightweight flags for the export dialog; drop the heavy text itself.
+    r.has_transcript = !!r.has_transcript;
+    r.has_ocr = !!r.has_ocr;
     delete r.transcript;
     return r;
   });

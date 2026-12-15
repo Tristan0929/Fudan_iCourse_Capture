@@ -72,9 +72,11 @@ MODEL_PROVIDERS: list[dict] = [
         "api_key_env": "DASHSCOPE_API_KEY",
         "base_url_env": "DASHSCOPE_BASE_URL",
         "default_base_url": "https://api-inference.modelscope.cn/v1/",
+        # 只保留经“测试 API”确认在魔搭在售、可用的模型名。
+        # （魔搭命名与 DeepSeek 官方不同：官方的 deepseek-flash 在这里不存在，
+        #  曾试的 deepseek-ai/DeepSeek-V4.1-Flash 魔搭无提供方支持，已移除。）
         "models": [
             "deepseek-ai/DeepSeek-V4-Pro-0813",
-            "deepseek-ai/DeepSeek-V4.1-Flash",
         ],
     },
     # 可选（来自上游）：两个兼容 OpenAI Chat Completions 的自定义端点，默认空 = 自动跳过。

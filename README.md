@@ -1,141 +1,82 @@
-# iCourse Subscriber V2
+# iCourse Capture
 
-自动监控复旦大学 iCourse 智慧教学平台的课程更新，对新课次的录播视频进行**语音转文字 + PPT OCR + AI 摘要**，并通过邮件推送到你的邮箱。
+基于复旦大学 iCourse 智慧教学平台的个人课程笔记抓取与阅读工具箱。
 
-部署在 GitHub Actions 上，每天定时运行，**零成本、免服务器、全自动**。
+本项目在开源项目 **Fudan_iCourse_Subscriber (V2)** 的基础上进行了深度个人化重构：摒弃不可控的定时全自动模式，转向**手动精准控制、每节实时落盘、单节失败重试、纯前端讲义级 PDF/Markdown 导出**的稳定个人工作流。
 
 > [!NOTE]
-> 本项目严禁大规模传播（例如，不准分享到树洞、班级群、大群等地），否则信息办可能随时ban掉该项目。
-> 如果该项目对你有用，请点个**star**⭐作为对作者的鼓励，并将项目**单独**分享给你的好朋友。
+> 本项目严禁大规模传播（例如，不准分享到树洞、班级群、大群等地），否则信息办可能随时封禁相关接口。仅限个人日常学习与复习使用。
 
+---
 
-## 它能做什么？
+## 核心特性
 
-假设你选了「摸鱼学导论」和「躺平学原理」两门课。在每天设定的时间，iCourse Subscriber 会自动：
+1. **手动精准控制（Single Run）**
+   - 在前端页面直接按课程或指定课次（`sub_ids`）触发抓取，不再依赖后台 `COURSE_IDS` Secret。
+   - 课程卡片直接展示 `#课程编号`，方便核对与检索。
+2. **本地课程跟踪**
+   - 跟踪列表纯本地保存（`localStorage`），自动识别存在未完结课次（日期 `>= 今天`）的课程并归入跟踪。
+3. **每节实时落盘（Checkpoint）**
+   - GitHub Actions 每完成一节课的转写与总结，立刻将最新数据库加密分片并推送到 `data` 分支。中途手动 Cancel 或超时均不会丢失已完成课次。
+4. **失败课次一键单节重试**
+   - 课程页内状态为 `Failed` 的课次卡片右侧提供 **「重试本节」** 按钮，点击即可只重跑该节课次。
+5. **多模型自动兜底 + Markdown 格式清洗**
+   - 默认优先调用 **DeepSeek** 生成详细课程笔记；遇到风控拦截（如 `400 Content Exists Risk`）或接口异常时，自动无缝切换至 **Gemini** 兜底。
+   - 前后端内置 Markdown 标题清洗规则，自动修复全角空格、行首缩进、误转义 `\#` 等排版瑕疵。
+6. **纯前端导出（Obsidian Markdown & 康奈尔手写栏 PDF）**
+   - **Markdown 导出**：支持一键复制或直接下载 `.md` 文件，无冗余目录，适合直接导入 Obsidian。
+   - **PDF 导出**：纯浏览器端生成讲义级排版，支持 **A4 竖版 7:3 / 横版 6.5:3.5 手写栏**、**点阵 / 横线 / 留白底纹**、双栏「本节知识脉络」目录、`【课程事项提醒】` 高亮卡片、KaTeX 数学公式渲染及居中页码。
 
-1. 登录你的复旦 iCourse 账号（通过 WebVPN）
-2. 检查这两门课是否有新的录播视频
-3. 如果有：提取音频 → 语音识别 → 提取 PPT 图片 → OCR 转写 → AI 生成课程笔记
-4. 将所有新课次的笔记汇总成**一封邮件**发送给你
+---
 
-邮件包含专业排版的 Markdown 渲染内容（含 LaTeX 公式渲染）。如果老师提到了作业、考试、签到、组队等重要课程事项，会在笔记开头醒目标注。
-
-
-## 快速部署（5 分钟）
-
-### 第 1 步：Fork 本仓库
-
-点击页面右上角的 **Fork** 按钮，将仓库复制到你的 GitHub 账号下。在fork的时候，请不要取消勾选默认的「Copy the `main` branch only」选项，否则后续会运行失败。
-
-### 第 2 步：配置 Secrets
-
-进入你 Fork 后的仓库，点击 **Settings → Secrets and variables → Actions → New repository secret**，逐个添加以下 Secret：
-
-| Secret 名称 | 必填 | 说明 | 示例 |
-|---|---|---|---|
-| `STUID` | ✅ | 复旦学号 | `22307110000` |
-| `UISPSW` | ✅ | UIS 统一身份认证密码 | `your_password` |
-| `UIS_TOTP_SECRET` | ✅ | 二次验证要求的动态口令（OTP）（见下） | `XXW33***********` |
-| `COURSE_IDS` | ✅ | 要监控的课程 ID，多个用英文逗号分隔 | `35472,30251` |
-| `DASHSCOPE_API_KEY` | ⬜ | ModelScope 平台 API Key | `ms-xxxxxxxx` |
-| `DEEPSEEK_API_KEY` | ⬜ | DeepSeek API Key（推荐） | `sk-xxxxxxxx` |
-| `GEMINI_API_KEY` | ⬜ | Gemini API Key | `AIza...` |
-| `SMTP_EMAIL` | ✅ | 用于发送邮件的 QQ 邮箱 | `123456@qq.com` |
-| `SMTP_PASSWORD` | ✅ | QQ 邮箱 SMTP **授权码**（不是登录密码） | `abcdefghijklmnop` |
-| `RECEIVER_EMAIL` | ✅ | 接收摘要邮件的邮箱 | `you@m.fudan.edu.com` |
-
-> 至少配置一个 LLM API Key（DASHSCOPE、DEEPSEEK 或 GEMINI）。程序按配置顺序自动回退尝试。如果需要选择其他的LLM供应商，可以在`src\runtime\config.py`路径下自定义供应商。
-
-#### 配置动态口令二次验证（TOTP）
-
-> 2026/11/09 iCourse 平台升级了登录策略，要求所有账号在密码验证后进行二次验证（TOTP），我们采用 TOP 登录的方法进行二次验证
-
-进入 [UIS 个人中心的账号安全页面](https://id.fudan.edu.cn/uc/#/pc/userCenter/accountSecurity)，在「动态口令」中按提示完成绑定，并保存绑定时获取的 **Base32 密钥**，按上述的 Secrets 填入 `UIS_TOTP_SECRET` 即可
-
-![UIS 动态口令绑定页面，箭头所指密钥用于 UIS_TOTP_SECRET](docs/uis-totp.png)
-
-
-### 第 3 步：获取课程 ID
-
-登录 [iCourse 网页版](https://icourse.fudan.edu.cn)，进入你要监控的课程页面，URL 中的数字就是课程 ID：
-
-![课程id如图所示](docs/courseid.png)
-
-多门课用英文逗号隔开：`35472,30251,40123`
-
-### 第 4 步：获取 API Key
-
-选择一个或多个模型服务商：
-
-| 服务商 | 获取方式 | 免费额度 |
-|---|---|---|
-| **ModelScope**（`DASHSCOPE_API_KEY`） | [API 密钥管理](https://modelscope.cn/my/myaccesstoken) | 每天 2000 次免费调用，推荐 |
-| **DeepSeek**（`DEEPSEEK_API_KEY`） | [DeepSeek Platform](https://platform.deepseek.com/) | 注册赠额度 |
-| **Gemini**（`GEMINI_API_KEY`） | [Google AI Studio](https://aistudio.google.com/) | flash模型每日免费额度 |
-
-### 第 5 步：获取 QQ 邮箱 SMTP 授权码
-
-1. 登录 [QQ 邮箱](https://mail.qq.com) → 设置 → 账户与安全 → 安全设置
-2. 找到「POP3/IMAP/SMTP/Exchange/CardDAV/CalDAV 服务」
-3. 开启 SMTP 服务，按提示获取**授权码**（16 位字母）
-4. 将授权码填入 `SMTP_PASSWORD`
-
-### 第 6 步：运行
-
-- **自动运行**：默认每天 19:36（北京时间）自动执行
-- **手动触发**：进入仓库 → Actions → **iCourse Check** → Run workflow
-- **立即触发**：也可通过前端页面点击「触发订阅检查」按钮
-
-首次运行会处理所有已有录播，后续只处理新增课次。
-
-### 更新你的程序
-
-作者会长期维护本仓库。当本仓库代码更新时，你可以在你fork的仓库主页上点击`merge`按钮来更新到最新代码。
-
-## 前端页面（索引与查看）
-
-![alt text](docs/frontend.png)
-
-本项目自带一个浏览器端加密数据库查看器，部署在 GitHub Pages：
-
-访问 `https://你的用户名.github.io/Fudan_iCourse_Subscriber/`
-
-功能介绍：
-- **浏览器端解密**：输入你的凭据，浏览器用 WebCrypto 解密 sql.js 读取 shard 数据库，凭据不离开本地
-- **按课程/课次浏览**：查看每节课的转录和摘要内容
-- **导出 PDF**：通过 GitHub Actions 触发导出工作流，生成格式化课程笔记 PDF 并邮件发送
-
-> 前端页面需要你手动在 GitHub Pages 设置中开启（Settings → Pages → Source → GitHub Actions），然后触发一次 Deploy Frontend workflow 即可部署。
+## 如何自用（Template / Fork）
 
 > [!TIP]
->
-> ## V2 更新说明
->
-> - 重构了代码架构，清晰的分层化设计。
->
-> - 更新了 ASR 系统，引入插件化后端机制，目前支持 SenseVoice（默认）、FireRed 与 Zipformer 三种后端，并新增统一的跨后端后处理流程。
->
-> - 引入了 PPT OCR 流水线和清洗机制，通过 PPT 信息引导模型生成更丰富的课程总结。
->
-> - 引入新的调度系统，以改善 GitHub Actions 低核数环境下的吞吐与稳定性。
->
-> - 更新了数据库结构，从原本的单文件数据库演进为按课程约 10MB 的分片结构，支持前端增量加载与按需读取，降低课程加载开销。
->
-> - 新增 GitHub Pages 前端查看器，支持加密数据库浏览、订阅编辑器与 PDF 导出等功能。
->
-> - 更新了 LLM 调度逻辑，将原本的单一 provider 调用改为多 provider 列表式自动回退机制。
->
-> - 设计了完善的版本过渡机制，V1 可以直接升级为 V2，程序会自动处理所有兼容性问题。
+> 本仓库的个人课程数据均加密保存在独立的 `data` 分支中，与 `main` 分支代码完全隔离。克隆或使用模板不会包含任何个人数据或密钥。
 
+### 第 1 步：创建你的独立仓库
+
+- **方式 A（推荐）**：点击页面右上角绿色的 **Use this template** → **Create a new repository**（自动只复制干净的 `main` 分支）。
+- **方式 B**：点击 **Fork**，**务必保持默认勾选 `Copy the main branch only`**。
+
+### 第 2 步：配置 GitHub Secrets
+
+进入你自己的仓库：**Settings → Secrets and variables → Actions → New repository secret**，按需添加：
+
+| Secret 名称 | 必填 | 说明 |
+|---|---|---|
+| `STUID` | ✅ | 复旦学号（同时用于数据库加密密钥派生） |
+| `UISPSW` | ✅ | UIS 统一身份认证密码 |
+| `UIS_TOTP_SECRET` | ✅ | UIS 二次验证动态口令密钥（OTP） |
+| `DEEPSEEK_API_KEY` | ✅ | 主力摘要模型 DeepSeek API Key |
+| `GEMINI_API_KEY` | ⬜ | 备用兜底模型 Gemini API Key（DeepSeek 触发风控或失败时自动接管） |
+| `DASHSCOPE_API_KEY` | ⬜ | 可选：ModelScope / DashScope API Key |
+
+> 注：本版本已移除对 `COURSE_IDS` Secret 和邮件推送 Secret 的强依赖，所有抓课与导出均可在前端网页直接完成。
+
+### 第 3 步：启用 GitHub Pages 前端
+
+1. 进入仓库 **Settings → Pages**，将 Source 设为 **GitHub Actions**。
+2. 在 **Actions** 页面手动运行一次 **Deploy Frontend** 工作流。
+3. 打开生成的 Pages 链接，输入你的 GitHub PAT（需开启 `repo` 与 `workflow` 权限）及学号/密码即可连接自己的加密数据库。
+
+---
+
+## 致谢与版本说明 (Credits)
+
+- 本项目基于开源项目 **Fudan_iCourse_Subscriber (V2)** 重构，感谢原作者及所有 V2 贡献者在 WebVPN 登录、SenseVoice / FireRed / Zipformer 插件化 ASR、PPT OCR 流水线、分片加密数据库及 GitHub Pages 前端架构上的出色工作。
+- **iCourse Capture** 在此基础上完成了个人化工具箱改造（手动单节控制、实时 Checkpoint、本地跟踪、康奈尔手写栏 PDF 导出、DeepSeek + Gemini 自动兜底与 Markdown 清洗）。
+
+---
 
 > [!CAUTION]
-> **⚠️ 合规使用声明**
+> ⚠️ 合规使用声明
 >
-> 本项目的设计初衷仅为辅助本校学生进行**个人的日常学习与复习**与进行技术交流。程序采用"封闭容器、流式处理、阅后即焚"的架构，默认不保存任何视频文件。任何人在部署和使用本项目时，必须严格遵守《复旦大学智慧教学资源平台使用规范》及相关校纪校规。**严禁使用者利用本程序进行以下违规操作，一切因滥用导致的账号封禁或纪律处分（如通报批评、限制平台权限等），均由使用者自行承担，与本仓库及作者无关：**
+> 本项目的设计初衷仅为辅助本校学生进行个人的日常学习与复习及技术交流。程序采用「封闭容器、流式处理、阅后即焚」的架构，默认不保存任何视频文件。任何人在部署和使用本项目时，必须严格遵守《复旦大学智慧教学资源平台使用规范》及相关校纪校规。严禁使用者利用本程序进行以下违规操作，一切因滥用导致的账号封禁或纪律处分，均由使用者自行承担，与本仓库及作者无关：
 >
-> * **严禁二次分发与传播**：《规范》第二部分明确指出，平台教学资源属于职务作品，未经许可不得传播。**禁止**将推送到你邮箱的课程摘要、转录文本或笔记转发给他人，或发布到任何公共网络平台。
-> * **严禁修改代码非法下载视频**：《规范》严禁未经许可对平台资源进行复制和下载。基于此，本项目并不留存视频，**严禁**任何人修改源代码将受版权保护的课程录播违规下载、保存到任何本地或云端存储介质。
-> * **严禁解密或泄露数据库**：仓库中的 `icourse.db.enc` 仅用于程序追踪课次进度避免重复计算。**严禁**手动解密该数据库以提取、滥用或公开其中的转录和摘要文本信息。
-> * **注意账号环境安全**：本程序会使用你的 UIS 凭证进行云端 WebVPN 自动化登录，有触发异地登录风控的可能。请妥善保管个人 Secret，因使用云端自动化服务导致的账号异常风险由使用者自行评估。
+> - **严禁二次分发与传播**：平台教学资源属于职务作品，未经许可不得传播。禁止将生成的课程摘要、转录文本或笔记转发给他人，或发布到任何公共网络平台。
+> - **严禁修改代码非法下载视频**：本项目不留存视频，严禁修改源代码将受版权保护的课程录播下载、保存到本地或云端存储介质。
+> - **严禁解密或泄露数据库**：仓库 `data` 分支中的加密数据库仅用于个人课次进度追踪与本地阅读，严禁公开或向他人泄露。
+> - **注意账号环境安全**：云端自动化登录存在触发异地登录风控的可能，请妥善保管个人 Secret，并自行评估相关风险。
 >
-> **当你 Fork 并配置 Secret 运行本项目时，即代表你已知晓上述风险，并承诺仅在授权范围内为个人学习目的使用本工具，遵守相关校纪校规。**
+> 当你使用或部署本项目时，即代表你已知晓上述风险，并承诺仅在授权范围内为个人学习目的使用本工具。

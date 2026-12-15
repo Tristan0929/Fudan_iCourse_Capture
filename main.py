@@ -77,7 +77,11 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
     process this run.  Done up-front so the prefetch loop can see across
     course boundaries when picking the "next" lecture."""
     out: list[tuple[str, str, dict]] = []
-    for course_id in config.COURSE_IDS:
+    for idx, course_id in enumerate(config.COURSE_IDS):
+        # Brief pause between courses so enumerating many courses stays a
+        # polite trickle rather than a burst against the platform.
+        if idx > 0 and config.API_PACING_DELAY > 0:
+            time.sleep(config.API_PACING_DELAY)
         try:
             _check_session(client)
             detail = client.get_course_detail(course_id)

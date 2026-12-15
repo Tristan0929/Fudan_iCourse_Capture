@@ -151,6 +151,55 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
     return out
 
 
+def _push_db_checkpoint(sub_id: str) -> None:
+    """In GitHub Actions, shard and push data/icourse.db after each lecture
+    so completed progress is never lost on cancel or timeout."""
+    import os, pathlib, shutil, subprocess, sys
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    token = os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        return
+    db_file = pathlib.Path("data/icourse.db")
+    if not db_file.exists():
+        return
+    try:
+        env = os.environ.copy()
+        if "StuId" in env and "STUID" not in env:
+            env["STUID"] = env["StuId"]
+        if "UISPsw" in env and "UISPSW" not in env:
+            env["UISPSW"] = env["UISPsw"]
+        sharded = pathlib.Path("/tmp/checkpoint_sharded")
+        deploy = pathlib.Path("/tmp/checkpoint_deploy")
+        for d in (sharded, deploy):
+            if d.exists():
+                shutil.rmtree(d)
+        sharded.mkdir(parents=True)
+        subprocess.run(
+            [sys.executable, "scripts/db_shard.py", "shard", str(db_file), str(sharded)],
+            check=True, env=env,
+        )
+        (deploy / "data/shards").mkdir(parents=True)
+        shutil.copy2(sharded / "icourse-index.enc", deploy / "data/")
+        for f in (sharded / "shards").glob("*.db.gz.enc"):
+            shutil.copy2(f, deploy / "data/shards/")
+        subprocess.run(["git", "init", "-q"], cwd=deploy, check=True)
+        subprocess.run(["git", "checkout", "-q", "-b", "data"], cwd=deploy, check=True)
+        subprocess.run(["git", "config", "user.name", "github-actions[bot]"], cwd=deploy, check=True)
+        subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], cwd=deploy, check=True)
+        subprocess.run(["git", "add", "data/"], cwd=deploy, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", f"chore: checkpoint lecture {sub_id}"], cwd=deploy, check=True)
+        subprocess.run(
+            ["git", "remote", "add", "origin", f"https://x-access-token:{token}@github.com/{repo}.git"],
+            cwd=deploy, check=True,
+        )
+        subprocess.run(["git", "push", "--force", "origin", "data"], cwd=deploy, check=True)
+        print(f"  [Checkpoint] Saved lecture {sub_id} to data branch", flush=True)
+    except Exception as e:
+        print(f"  [Checkpoint] Warning: failed to push checkpoint for {sub_id}: {e}", flush=True)
+
+
 def _drive_lectures(client: ICourseClient, db: Database,
                     scheduler: Scheduler, transcriber: Transcriber,
                     summarizer: Summarizer, reporter: Reporter,
@@ -201,6 +250,7 @@ def _drive_lectures(client: ICourseClient, db: Database,
             # PPTPipeline.submit released the cache.
             scheduler.image_cache.discard(sub_id)
             scheduler.audio_downloader.release(sub_id)
+            _push_db_checkpoint(sub_id)
 
 
 def _send_email(emailer: Emailer | None, db: Database, reporter: Reporter,

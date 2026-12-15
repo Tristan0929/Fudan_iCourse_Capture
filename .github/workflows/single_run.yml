@@ -186,6 +186,7 @@ jobs:
           # base_url_env), so user-defined providers with custom env-var
           # names work without editing this workflow.
           SUB_IDS: ${{ inputs.sub_ids }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SECRETS_CONTEXT: ${{ toJSON(secrets) }}
         run: |
           eval "$(python scripts/provider_env.py)"

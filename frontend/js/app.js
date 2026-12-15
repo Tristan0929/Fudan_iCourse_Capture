@@ -1033,6 +1033,24 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    async retryLecture(lec) {
+      if (!this.currentCourse || !lec?.sub_id) return;
+      var creds = _loadCreds();
+      if (!creds?.token) {
+        this._toast("未登录或 PAT 缺失", "error");
+        return;
+      }
+      try {
+        await ICS.github.triggerSingleRunWorkflow(
+          this.repoOwner, this.repoName, "main", creds.token,
+          [this.currentCourse.course_id], false, [lec.sub_id],
+        );
+        this._toast("已触发单节重试：" + (lec.sub_title || lec.sub_id), "success");
+      } catch (e) {
+        this._toast(e?.message || "单节重试触发失败", "error");
+      }
+    },
+
     _toast(msg, type) {
       this.toast = msg; this.toastType = type || "success";
       setTimeout(() => { this.toast = null; }, 3000);

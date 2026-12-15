@@ -330,7 +330,13 @@
                 class="w-full text-left bg-white rounded-lg border border-gray-100 p-3.5 transition-shadow">
           <div class="flex items-center justify-between gap-2">
             <h4 class="font-medium text-gray-800 text-sm truncate" x-text="lec.sub_title || 'Untitled'"></h4>
-            <span class="flex-shrink-0 text-xs px-2 py-0.5 rounded-full"
+            <div class="flex items-center gap-2 flex-shrink-0">
+              <span x-show="lec.state === 'failed'"
+                    @click.stop="retryLecture(lec)"
+                    class="text-xs px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 cursor-pointer">
+                重试本节
+              </span>
+              <span class="flex-shrink-0 text-xs px-2 py-0.5 rounded-full"
                   :class="{
                     'badge-ready': lec.state === 'ready',
                     'badge-processing': lec.state === 'processing',
@@ -344,6 +350,7 @@
                           lec.state === 'novideo' ? 'No Video' :
                           lec.state === 'skipped' ? 'No Content' :
                           'Failed: ' + (lec.error_stage || 'unknown')"></span>
+            </div>
           </div>
           <!-- Preview snippet for ready lectures -->
           <p x-show="lec.state === 'ready' && lec.summary"

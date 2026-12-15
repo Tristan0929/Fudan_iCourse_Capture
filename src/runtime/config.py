@@ -26,26 +26,34 @@ USER_AGENT = (
 # 同名 provider 多次出现 → resolve_model_providers() 把它们的 models 合并到首次出
 # 现的那条；这避免 Summarizer 内部按 name 索引 client 字典时被后写覆盖。
 MODEL_PROVIDERS: list[dict] = [
-    {
-        "name": "modelscope",
-        "api_key_env": "DASHSCOPE_API_KEY",
-        "base_url_env": "DASHSCOPE_BASE_URL",
-        "default_base_url": "https://api-inference.modelscope.cn/v1/",
-        "models": [
-            "deepseek-ai/DeepSeek-V4-Pro-0813",
-            "deepseek-ai/DeepSeek-V4.1-Flash"
-            
-        ],
-    },
+    # 主力：DeepSeek 官方接口。模型名以 DeepSeek 官方 /models 列表为准，
+    # 当前有效的是 deepseek-v4-pro（强，笔记质量优先）与 deepseek-flash（快）。
+    # 先 pro 后 flash：pro 失败（限流等）时同家快速兜底，仍走 DeepSeek。
     {
         "name": "deepseek",
         "api_key_env": "DEEPSEEK_API_KEY",
         "base_url_env": "DEEPSEEK_BASE_URL",
         "default_base_url": "https://api.deepseek.com/v1",
         "models": [
-            "deepseek-v4-flash"
+            "deepseek-v4-pro",
+            "deepseek-flash",
         ],
     },
+    # 兜底：Gemini。DeepSeek 触发内容风控（如 400 Content Exists Risk）
+    # 或整体不可用时自动接管。gemini-2.5-flash 为稳定可用名；
+    # gemini-flash-latest 是指向最新 flash 的别名（可选，自动跟进新版）。
+    {
+        "name": "gemini",
+        "api_key_env": "GEMINI_API_KEY",
+        "base_url_env": "GEMINI_BASE_URL",
+        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "models": [
+            "gemini-2.5-flash",
+            "gemini-flash-latest",
+        ],
+    },
+    # 可选：ModelScope 托管模型（需自行设置 DASHSCOPE_API_KEY）。默认不启用；
+    # 想用就取消注释，并把它放到期望的优先级位置。模型名以 ModelScope 平台为准。
     # {
     #     "name": "modelscope",
     #     "api_key_env": "DASHSCOPE_API_KEY",
@@ -54,20 +62,8 @@ MODEL_PROVIDERS: list[dict] = [
     #     "models": [
     #         "deepseek-ai/DeepSeek-V3.2",
     #         "ZhipuAI/GLM-5",
-    #         "MiniMax/MiniMax-M2.5",
-    #         "Qwen/Qwen3.5-397B-A17B",
     #     ],
     # },
-    {
-        "name": "gemini",
-        "api_key_env": "GEMINI_API_KEY",
-        "base_url_env": "GEMINI_BASE_URL",
-        "default_base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "models": [
-            "gemini-2.5-flash",
-            "gemini-3-flash-preview",
-        ],
-    }
 ]
 
 

@@ -3,7 +3,7 @@ name: iCourse Check
 on:
   workflow_dispatch:
   schedule:
-    - cron: '15 13 * * *' # 21:15 Beijing Time
+    - cron: '29 8 * * *' # 16:29 Beijing Time
 
 permissions:
   contents: write

@@ -291,7 +291,11 @@ document.addEventListener("alpine:init", () => {
     // Client-side on-demand re-summary (flash) — never overwrites the original;
     // the detail view can toggle between 原版 and the regenerated version.
     resummary: { level: "brief", busy: false, show: false },
-    _resummaryCache: {},   // sub_id -> { text, model, level, at }
+    _resummaryCache: {},   // sub_id -> { text, model, level, at }  (legacy, migrated into sumver)
+    // Summary version history (per sub_id, localStorage): keep every version
+    // (the server/backend summary captured on view + client re-summaries),
+    // switch between them, delete the worse ones into a 15-day recycle bin.
+    sumver: { list: [], trash: [], selectedId: null, showTrash: false },
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -441,9 +445,10 @@ document.addEventListener("alpine:init", () => {
           }
         }
         this.detailView = params.detailView ?? "summary";
-        // Load any saved re-summary for this lecture; default to the original.
+        // Load this lecture's summary versions (captures the current server
+        // summary, restores saved versions, prunes expired trash).
         this.resummary.show = false;
-        if (this.currentLecture) this.loadResummary(String(this.currentLecture.sub_id));
+        if (this.currentLecture) this._loadSumver(String(this.currentLecture.sub_id));
       }
       this.view = view;
       if (view !== "lectures") this.exportDialogOpen = false;
@@ -1510,7 +1515,7 @@ document.addEventListener("alpine:init", () => {
     // touching the original — toggled in the detail view.
     _RESUMMARY_BASE:
       "你是专业的课程助教，请根据下面的课程录音文本（可能附带 PPT 文字）整理学习笔记。\n" +
-      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。\n" +
+      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。主干章节的三级标题请用「一、二、三……」中文数字编号（如 ### 一、…、### 二、…）指引层级。\n" +
       "- 数学公式用规范 LaTeX（行内 $...$，行间 $$...$$），公式内不要出现中文。\n" +
       "- 去除口语冗余和识别错误，语言通顺；忠于原文，禁止编造录音中未提及的内容。\n" +
       "- 写成客观的学术笔记（像教科书章节），不要转述讲课过程：严禁「老师/教师/讲者说（强调/提到/指出/总结）」「课堂讨论」「这节课讲了」「我们」等以授课者或课堂为主语的措辞，把「老师说A是B」写成「A是B」；观点归属到真正的学者/作者/理论，而不是「老师」。\n" +
@@ -1547,12 +1552,119 @@ document.addEventListener("alpine:init", () => {
       var lv = (this._RESUMMARY_LEVELS[r.level] || {}).label || r.level || "";
       return lv + " · " + (r.model || "");
     },
-    // The text the detail view should render: regenerated when toggled on.
+    // ── Summary version history (per sub_id) ───────────────────────────
+    // Versions live in localStorage so they survive reloads. Each view
+    // captures the current server summary as a version (if not already
+    // kept or trashed); client re-summaries add more. Deleting moves a
+    // version to a 15-day recycle bin that auto-prunes on load.
+    _SUMVER_TTL_DAYS: 15,
+    _sumverKey(subId) { return "ics_sumver_" + subId; },
+    _sumverTrashKey(subId) { return "ics_sumver_trash_" + subId; },
+    _sumverId() { return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); },
+    _loadSumver(subId) {
+      subId = String(subId);
+      var list = [], trash = [];
+      try { list = JSON.parse(localStorage.getItem(this._sumverKey(subId)) || "[]") || []; } catch (e) { list = []; }
+      try { trash = JSON.parse(localStorage.getItem(this._sumverTrashKey(subId)) || "[]") || []; } catch (e) { trash = []; }
+      if (!Array.isArray(list)) list = [];
+      if (!Array.isArray(trash)) trash = [];
+      // Prune recycle-bin entries older than the retention window.
+      var now = Date.now(), ttl = this._SUMVER_TTL_DAYS * 86400000;
+      trash = trash.filter(function (it) { return now - Date.parse(it.deletedAt || 0) < ttl; });
+      // One-time migration of the old single-entry re-summary store.
+      try {
+        var legacyRaw = localStorage.getItem(this._resummaryKey(subId));
+        if (legacyRaw) {
+          var leg = JSON.parse(legacyRaw);
+          var dup = function (v) { return v.text && leg && v.text.trim() === String(leg.text || "").trim(); };
+          if (leg && leg.text && !list.some(dup) && !trash.some(dup)) {
+            list.push({ id: this._sumverId(), text: leg.text,
+              label: (this._RESUMMARY_LEVELS[leg.level] || {}).label || "新版",
+              model: leg.model || "", at: leg.at || new Date().toISOString(), source: "client" });
+          }
+          localStorage.removeItem(this._resummaryKey(subId));
+        }
+      } catch (e) { /* ignore */ }
+      this.sumver = { list: list, trash: trash, selectedId: null, showTrash: false, loaded: subId };
+      this._captureDbVersion(subId);     // snapshot current server summary if new
+      this._persistSumver(subId);
+      this._selectLatest();
+    },
+    _captureDbVersion(subId) {
+      var lec = this.currentLecture;
+      var text = lec && lec.summary ? String(lec.summary).trim() : "";
+      if (!text) return;
+      var same = function (v) { return (v.text || "").trim() === text; };
+      // Respect deletions: if this exact text was trashed, don't re-add it.
+      if (this.sumver.list.some(same) || this.sumver.trash.some(same)) return;
+      this.sumver.list.push({ id: this._sumverId(), text: text,
+        label: "服务器版本", model: "server", at: new Date().toISOString(), source: "db" });
+    },
+    _persistSumver(subId) {
+      subId = String(subId);
+      try {
+        localStorage.setItem(this._sumverKey(subId), JSON.stringify(this.sumver.list));
+        localStorage.setItem(this._sumverTrashKey(subId), JSON.stringify(this.sumver.trash));
+      } catch (e) { this._toast("本地保存失败（存储空间可能不足）", "error"); }
+    },
+    _selectLatest() {
+      var l = this.sumver.list;
+      this.sumver.selectedId = l.length ? l[l.length - 1].id : null;
+    },
+    sumverSelected() {
+      var l = this.sumver.list, id = this.sumver.selectedId;
+      return l.find(function (v) { return v.id === id; }) || l[l.length - 1] || null;
+    },
+    selectSumver(id) { this.sumver.selectedId = id; this._renderSummarySoon(); },
+    deleteSumver(id) {
+      var l = this.sumver.list, i = l.findIndex(function (v) { return v.id === id; });
+      if (i < 0) return;
+      var v = l[i];
+      v.deletedAt = new Date().toISOString();
+      this.sumver.trash.unshift(v);
+      l.splice(i, 1);
+      if (this.sumver.selectedId === id) this._selectLatest();
+      this._persistSumver(String(this.currentLecture.sub_id));
+      this._renderSummarySoon();
+      this._toast("已移入回收站（15 天内可恢复）", "success");
+    },
+    restoreSumver(id) {
+      var t = this.sumver.trash, i = t.findIndex(function (v) { return v.id === id; });
+      if (i < 0) return;
+      var v = t[i];
+      delete v.deletedAt;
+      t.splice(i, 1);
+      this.sumver.list.push(v);
+      this.sumver.selectedId = v.id;
+      this._persistSumver(String(this.currentLecture.sub_id));
+      this._renderSummarySoon();
+      this._toast("已恢复该版本", "success");
+    },
+    purgeSumver(id) {
+      this.sumver.trash = this.sumver.trash.filter(function (v) { return v.id !== id; });
+      this._persistSumver(String(this.currentLecture.sub_id));
+    },
+    sumverDaysLeft(item) {
+      var ms = this._SUMVER_TTL_DAYS * 86400000 - (Date.now() - Date.parse(item.deletedAt || 0));
+      return Math.max(0, Math.ceil(ms / 86400000));
+    },
+    _renderSummarySoon() {
+      this.$nextTick(function () {
+        var el = this.$refs && this.$refs.summaryBody;
+        if (el) this.activateKaTeX(el);
+      }.bind(this));
+    },
+    // The text the detail view should render: the selected version, else the
+    // latest, else the raw server summary.
     detailSummaryText() {
       var lec = this.currentLecture;
       if (!lec) return "";
-      if (this.resummary.show && this.hasResummary(lec.sub_id))
-        return this.resummaryText(lec.sub_id);
+      // Only use the version box when it has been loaded for this lecture.
+      // Otherwise (e.g. mid-navigation) fall back to the raw server summary.
+      if (this.sumver.loaded === String(lec.sub_id)) {
+        var v = this.sumverSelected();
+        if (v) return v.text || "";
+      }
       return lec.summary || "";
     },
     async doResummary() {
@@ -1583,18 +1695,17 @@ document.addEventListener("alpine:init", () => {
           + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
         var out = await this._llmChat(config, system, user, 32768);
         if (!out || !out.trim()) throw new Error("模型返回空内容");
-        var entry = { text: out, model: (config.provider || "") + ":" + (config.model || ""),
-                      level: this.resummary.level, at: new Date().toISOString() };
-        this._resummaryCache = Object.assign({}, this._resummaryCache);
-        this._resummaryCache[subId] = entry;
-        try { localStorage.setItem(this._resummaryKey(subId), JSON.stringify(entry)); }
-        catch (e) { this._toast("已生成，但本地保存失败（可能空间不足）", "error"); }
-        this.resummary.show = true;   // switch to the new version (original kept)
-        this._toast("已生成「" + lv.label + "」，可在上方切换原版/新版", "success");
-        this.$nextTick(function () {
-          var el = this.$refs && this.$refs.summaryBody;
-          if (el) this.activateKaTeX(el);
-        }.bind(this));
+        // Record every generation as a version: compare them, pick a favourite,
+        // and delete the worse ones into the 15-day recycle bin.
+        if (this.sumver.loaded !== subId) this._loadSumver(subId);
+        var ver = { id: this._sumverId(), text: out.trim(), label: lv.label,
+                    model: (config.provider || "") + ":" + (config.model || ""),
+                    at: new Date().toISOString(), source: "client" };
+        this.sumver.list.push(ver);
+        this.sumver.selectedId = ver.id;
+        this._persistSumver(subId);
+        this._toast("已生成「" + lv.label + "」并加入版本记录，可在上方挑选或删除", "success");
+        this._renderSummarySoon();
       } catch (e) {
         this._toast(e?.message || "重新整理失败", "error");
       } finally {

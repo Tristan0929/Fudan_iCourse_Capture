@@ -435,44 +435,84 @@
           </button>
         </nav>
 
-        <!-- Re-summary control (client-side flash; never overwrites the original) -->
+        <!-- Re-summary control + version box (client-side; never overwrites original) -->
         <div x-show="detailView === 'summary' && currentLecture.transcript"
-             class="mb-4 flex flex-wrap items-center gap-2 text-sm">
-          <template x-if="hasResummary(currentLecture.sub_id)">
-            <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden">
-              <button @click="resummary.show = false" type="button"
-                      :class="!resummary.show ? 'bg-amber-100 text-amber-700 font-medium' : 'bg-white text-gray-500'"
-                      class="px-3 py-1">原版</button>
-              <button @click="resummary.show = true" type="button"
-                      :class="resummary.show ? 'bg-amber-100 text-amber-700 font-medium' : 'bg-white text-gray-500'"
-                      class="px-3 py-1">新版</button>
+             class="mb-4">
+          <div class="flex flex-wrap items-center gap-2 text-sm">
+            <select x-model="resummary.level"
+                    class="rounded-lg border border-gray-200 px-2 py-1 text-xs bg-white">
+              <template x-for="(v, k) in _RESUMMARY_LEVELS" :key="k">
+                <option :value="k" x-text="v.label"></option>
+              </template>
+            </select>
+            <button @click="doResummary()" :disabled="resummary.busy" type="button"
+                    class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
+              <svg x-show="resummary.busy" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"/>
+                <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+              </svg>
+              <span x-text="resummary.busy ? '整理中…' : '重新整理'"></span>
+            </button>
+          </div>
+
+          <!-- Version history box -->
+          <div x-show="sumver.list.length" class="mt-3 rounded-xl border border-gray-200 bg-white p-3">
+            <div class="flex items-center gap-2 mb-2">
+              <span class="text-xs font-medium text-gray-700">版本记录</span>
+              <span class="text-[11px] text-gray-400"
+                    x-text="'共 ' + sumver.list.length + ' 个 · 点选查看，删掉不满意的'"></span>
+              <span class="flex-1"></span>
+              <button @click="sumver.showTrash = !sumver.showTrash" type="button"
+                      class="text-xs text-gray-500 hover:text-blue-600"
+                      x-text="sumver.showTrash ? '收起回收站' : ('回收站 ' + sumver.trash.length)"></button>
             </div>
-          </template>
-          <span x-show="hasResummary(currentLecture.sub_id) && resummary.show"
-                class="text-xs text-gray-400" x-text="resummaryMeta(currentLecture.sub_id)"></span>
-          <span class="flex-1"></span>
-          <select x-model="resummary.level"
-                  class="rounded-lg border border-gray-200 px-2 py-1 text-xs bg-white">
-            <template x-for="(v, k) in _RESUMMARY_LEVELS" :key="k">
-              <option :value="k" x-text="v.label"></option>
-            </template>
-          </select>
-          <button @click="doResummary()" :disabled="resummary.busy" type="button"
-                  class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
-            <svg x-show="resummary.busy" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"/>
-              <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
-            </svg>
-            <span x-text="resummary.busy ? '整理中…' : '重新整理'"></span>
-          </button>
+            <div class="space-y-1.5">
+              <template x-for="v in sumver.list" :key="v.id">
+                <div class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+                     :class="sumver.selectedId === v.id ? 'border-amber-400 bg-amber-50' : 'border-gray-100 hover:bg-gray-50'">
+                  <button type="button" @click="selectSumver(v.id)" class="flex-1 min-w-0 text-left">
+                    <span class="font-medium text-gray-700"
+                          x-text="v.label || '版本'"
+                          :class="sumver.selectedId === v.id ? 'text-amber-700' : ''"></span>
+                    <span class="text-gray-400" x-text="' · ' + (v.model || '')"></span>
+                    <span class="text-gray-400"
+                          x-text="v.at ? ' · ' + new Date(v.at).toLocaleString() : ''"></span>
+                    <span x-show="sumver.selectedId === v.id" class="ml-1 text-amber-600">✓ 当前</span>
+                  </button>
+                  <button type="button" @click="deleteSumver(v.id)"
+                          class="shrink-0 text-gray-400 hover:text-red-600" title="删除（保留 15 天可恢复）">删除</button>
+                </div>
+              </template>
+            </div>
+
+            <!-- Recycle bin -->
+            <div x-show="sumver.showTrash" class="mt-3 pt-2 border-t border-gray-100">
+              <p class="text-[11px] text-gray-400 mb-2">删除的版本保留 15 天，期间可恢复，到期自动清除。</p>
+              <template x-if="!sumver.trash.length">
+                <p class="text-xs text-gray-400">回收站是空的。</p>
+              </template>
+              <div class="space-y-1.5">
+                <template x-for="v in sumver.trash" :key="v.id">
+                  <div class="flex items-center gap-2 rounded-lg border border-gray-100 px-2.5 py-1.5 text-xs">
+                    <span class="flex-1 min-w-0 truncate text-gray-500" x-text="(v.label || '版本') + ' · ' + (v.model || '')"></span>
+                    <span class="shrink-0"
+                          :class="sumverDaysLeft(v) <= 3 ? 'text-red-500' : 'text-gray-400'"
+                          x-text="'剩 ' + sumverDaysLeft(v) + ' 天'"></span>
+                    <button type="button" @click="restoreSumver(v.id)" class="shrink-0 text-blue-600 hover:text-blue-800">恢复</button>
+                    <button type="button" @click="purgeSumver(v.id)" class="shrink-0 text-gray-400 hover:text-red-600">彻底删除</button>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Summary (原版 or toggled 新版) -->
+        <!-- Summary (selected version) -->
         <div x-show="detailView === 'summary'"
              class="prose"
              x-ref="summaryBody"
              x-html="renderMd(detailSummaryText())"
-             x-effect="detailView === 'summary' && currentLecture && (resummary.show, true) && $nextTick(() => activateKaTeX($el))">
+             x-effect="detailView === 'summary' && currentLecture && (sumver.selectedId, sumver.list.length, true) && $nextTick(() => activateKaTeX($el))">
         </div>
 
         <!-- Transcript -->

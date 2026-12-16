@@ -88,10 +88,16 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
             course_title = detail["title"]
             teacher = detail["teacher"]
             lectures = detail["lectures"]
-            _filter_sids = {s.strip() for s in os.environ.get("SUB_IDS", "").split(",") if s.strip()}
+            # Per-course sub_id filter: COURSE_SUBS maps each course to its own
+            # sub_id list ("A课跑这几节、B课跑那几节"); otherwise fall back to the
+            # flat SUB_IDS shared across all courses.
+            if config.COURSE_SUBS and course_id in config.COURSE_SUBS:
+                _filter_sids = set(config.COURSE_SUBS[course_id])
+            else:
+                _filter_sids = {s.strip() for s in os.environ.get("SUB_IDS", "").split(",") if s.strip()}
             if _filter_sids:
                 lectures = [l for l in lectures if str(l.get("sub_id", "")) in _filter_sids]
-                reporter.info(f"  [Filter] Selected {len(lectures)} lecture(s) matching SUB_IDS")
+                reporter.info(f"  [Filter] Selected {len(lectures)} lecture(s) matching requested sub_id(s)")
             playback_count = sum(1 for l in lectures if l.get("has_playback"))
             reporter.course_header(
                 course_id, course_title, teacher,

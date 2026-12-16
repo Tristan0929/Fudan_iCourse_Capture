@@ -222,6 +222,41 @@ COURSE_IDS = [
     if c.strip()
 ]
 
+# 精确映射：课程 → 该课程要（强制重）跑的 sub_id 列表。
+# 格式：courseId:sub,sub,sub;courseId2:sub,sub
+#   · 逗号分隔同一门课的多个 sub_id
+#   · 分号分隔不同课程
+# 对列出的课程，只（强制）跑其 sub_id（即使之前已标记处理过也会重跑）；
+# 某课程若写成 "courseId:" 或 "courseId"（无 sub_id），则跑它全部未处理的课次。
+# 比 COURSE_IDS + SUB_IDS 精确：后者对所有课程共用同一份 sub_id 清单，
+# 无法表达「A 课跑这几节、B 课跑那几节」。
+def _parse_course_subs(raw: str) -> dict:
+    result: dict = {}
+    for group in raw.split(";"):
+        group = group.strip()
+        if not group:
+            continue
+        if ":" in group:
+            cid, subs = group.split(":", 1)
+        else:
+            cid, subs = group, ""
+        cid = cid.strip()
+        if not cid:
+            continue
+        sub_list = [s.strip() for s in subs.split(",") if s.strip()]
+        result.setdefault(cid, [])
+        result[cid].extend(sub_list)
+    return result
+
+
+COURSE_SUBS = _parse_course_subs(os.environ.get("COURSE_SUBS", ""))
+
+# COURSE_SUBS 里列出的课程自动并入 COURSE_IDS（去重、保序），
+# 这样既有的 COURSE_IDS 处理流程无需改动即可一并处理它们。
+for _cid in COURSE_SUBS:
+    if _cid not in COURSE_IDS:
+        COURSE_IDS.append(_cid)
+
 # 学期级课程目录爬取（已弃用 — main.py 现在自动发现所有学期）。
 # 保留此变量仅用于兼容老部署环境，新部署无需设置。
 # 例：CRAWL_TERM=25

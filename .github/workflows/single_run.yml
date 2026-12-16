@@ -4,11 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       course_ids:
-        description: "Comma-separated course IDs to process (e.g. 30004,30005)"
-        required: true
+        description: "Comma-separated course IDs (e.g. 30004,30005). Leave empty if using course_subs."
+        required: false
+        default: ""
         type: string
       sub_ids:
-        description: "Optional comma-separated lecture sub_id(s) to process (leave empty for all unprocessed lectures)"
+        description: "Optional comma-separated sub_id(s), shared across the course_ids above (empty = all unprocessed)"
+        required: false
+        default: ""
+        type: string
+      course_subs:
+        description: "Per-course sub_ids (force-reruns them). Format: courseId:sub,sub,sub;courseId2:sub,sub"
         required: false
         default: ""
         type: string
@@ -193,6 +199,7 @@ jobs:
           UISPsw: ${{ secrets.UISPSW }}
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
           COURSE_IDS: ${{ inputs.course_ids }}
+          COURSE_SUBS: ${{ inputs.course_subs }}
           USE_OFFICIAL_TRANSCRIPT: ${{ inputs.use_official_transcript && '1' || '' }}
           MINOR_LANG_MODE: ${{ inputs.minor_lang_mode && '1' || '' }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}

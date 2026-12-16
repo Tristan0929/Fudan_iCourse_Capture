@@ -123,24 +123,23 @@ class LectureRunner:
             existing, course_id, sub_id,
          force_official=force_official)
         if transcript is None:
+            # No video AND no official subtitle (handled in _get_transcript).
+            # Last resort: summarize from the PPT OCR text, if any.
             ppt_handle.drain()
-            kept_pages = self._db.get_done_ppt_pages(sub_id)
-            if kept_pages:
-                self._reporter.info(
-                    f"    [PPT fallback] Video & official transcript unavailable; "
-                    f"summarizing from {len(kept_pages)} PPT pages..."
-                )
-                placeholder = (
-                    "（本节课录播视频与官方字幕均不可用，以下请严格依据下方提取到的课堂 PPT 文本内容，"
-                    "整理出条理清晰的复习笔记，切勿编造未出现的内容。）"
-                )
-                summary = self._summarize(sub_id, course_title, placeholder, None)
-                if summary:
-                    self._db.mark_processed(sub_id)
-                    self._db.clear_error(sub_id)
-                    elapsed = time.time() - t_start
-                    self._reporter.lecture_done(course_title, sub_title, elapsed)
-                    return summary
+            self._reporter.info(
+                "    [Fallback] No ASR transcript and no official subtitle; "
+                "trying PPT OCR text..."
+            )
+            summary = self._summarize_from_ppt(
+                sub_id, course_title, sub_title, t_start,
+            )
+            if summary:
+                return summary
+            # Leave this lecture UNprocessed: a missing video may appear on a
+            # later run, so it should be retried rather than given up on.
+            self._reporter.info(
+                "    [No content] No video, no subtitle, no PPT — will retry next run."
+            )
             return None
 
         # ── Phase E — drain remaining OCR work ─────────────────────────
@@ -159,8 +158,25 @@ class LectureRunner:
 
         # ── Phase F — bucketed-prompt LLM summary ──────────────────────
         if not transcript.strip():
-            self._reporter.info("    Empty transcript, skipping summary.")
+            # ASR ran but produced nothing, and _get_transcript already tried
+            # the official subtitle without success.  Try the PPT OCR text
+            # before concluding the lecture has no usable content.
+            self._reporter.info(
+                "    ASR transcript empty and no official subtitle; "
+                "trying PPT OCR text..."
+            )
             self._release_audio(sub_id)
+            summary = self._summarize_from_ppt(
+                sub_id, course_title, sub_title, t_start,
+            )
+            if summary:
+                return summary
+            # Genuinely nothing anywhere (no audio content, no subtitle, no
+            # PPT).  Mark processed so it isn't retried every run.
+            self._reporter.info(
+                "    [No content] No ASR, no official subtitle, no PPT text — "
+                "nothing to summarize; marking as processed."
+            )
             self._db.mark_processed(sub_id)
             self._db.clear_error(sub_id)
             return None
@@ -184,6 +200,37 @@ class LectureRunner:
         return summary
 
     # ── Internal helpers ────────────────────────────────────────────────
+
+    def _summarize_from_ppt(self, sub_id: str, course_title: str,
+                            sub_title: str, t_start: float) -> Optional[str]:
+        """Last-resort summary built from PPT OCR text when no transcript
+        (ASR or official subtitle) is available.  Returns the summary on
+        success (and marks the lecture processed), else None.  OCR must have
+        already been drained by the caller."""
+        kept_pages = self._db.get_done_ppt_pages(sub_id)
+        if not kept_pages:
+            self._reporter.info(
+                "    [PPT fallback] No usable PPT OCR pages for this lecture."
+            )
+            return None
+        self._reporter.info(
+            f"    [PPT fallback] Summarizing from {len(kept_pages)} PPT page(s)..."
+        )
+        placeholder = (
+            "（本节课录播视频与官方字幕均不可用，以下请严格依据下方提取到的课堂 PPT 文本内容，"
+            "整理出条理清晰的复习笔记，切勿编造未出现的内容。）"
+        )
+        summary = self._summarize(sub_id, course_title, placeholder, None)
+        if summary:
+            self._db.mark_processed(sub_id)
+            self._db.clear_error(sub_id)
+            elapsed = time.time() - t_start
+            self._reporter.lecture_done(course_title, sub_title, elapsed)
+            return summary
+        self._reporter.info(
+            "    [PPT fallback] PPT-based summary came back empty."
+        )
+        return None
 
     @staticmethod
     def _has_summary(existing: dict | None) -> bool:

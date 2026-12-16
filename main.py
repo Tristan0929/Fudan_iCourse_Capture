@@ -125,6 +125,18 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
             lectures = deduped
 
             known_processed = db.get_processed_sub_ids(course_id)
+            if _filter_sids:
+                # An explicit SUB_IDS request is a deliberate retry: run those
+                # lectures even if they were already marked processed (e.g. a
+                # previous run recorded "no content").  Without this they would
+                # be filtered out here and the run would report "0 new".
+                forced = known_processed & _filter_sids
+                if forced:
+                    reporter.info(
+                        f"  [Filter] Forcing re-process of {len(forced)} "
+                        f"already-processed lecture(s): {', '.join(sorted(forced))}"
+                    )
+                known_processed = known_processed - _filter_sids
             new_lectures = [
                 lec for lec in lectures
                 if lec.get("has_playback")

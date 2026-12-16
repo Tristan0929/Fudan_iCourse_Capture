@@ -381,6 +381,28 @@ class LectureRunner:
             self._db.update_error(sub_id, "transcribe", str(e))
             raise
 
+        # ASR ran but produced nothing usable (e.g. a near-silent / very
+        # low-volume recording — the video had audio but 0 segments came
+        # out).  Before giving up, fall back to the platform's official
+        # subtitles; only if those are empty too do we return no content.
+        if not (transcript and transcript.strip()):
+            self._reporter.info(
+                "    ASR produced an empty transcript; trying official subtitles..."
+            )
+            official = (
+                self._try_official_transcript(sub_id)
+                or self._try_relaxed_official(sub_id)
+            )
+            if official is not None:
+                self._used_official = True
+                self._reporter.info(
+                    "    [OK] Fell back to official subtitles after empty ASR."
+                )
+                return official
+            self._reporter.info(
+                "    No official subtitles either — no content for this lecture."
+            )
+
         self._db.update_transcript(sub_id, transcript)
         return transcript, segments
 

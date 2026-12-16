@@ -287,6 +287,7 @@ document.addEventListener("alpine:init", () => {
     // Floating outline/nav panel (context-aware; resizable, collapsible, draggable)
     fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
     titleMap: {}, titleBusy: {}, titleSha: null,   // AI lecture titles (sub_id -> {title,...})
+    _fpBodyScroll: 0,   // remembered outline-panel scroll (restored on return)
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -391,12 +392,30 @@ document.addEventListener("alpine:init", () => {
       this.agent?.rememberReading();
       params = params || {};
       this.error = null;
+      var prevView = this.view;
+      // Save the outline panel's scroll when leaving the lectures list, so we
+      // can restore it when the user comes back from a lecture.
+      if (prevView === "lectures" && this.$refs && this.$refs.fpBody) {
+        this._fpBodyScroll = this.$refs.fpBody.scrollTop;
+      }
       if (view === "courses") {
+        // Only a deliberate "courses" visit refreshes the course list.
         this.courses = this._sortCoursesByStar(ICS.db.getCourses());
       }
       else if (view === "lectures" && params.courseId) {
-        this.currentCourse = this.courses.find(x => x.course_id === params.courseId) || { course_id: params.courseId, title: "...", teacher: "" };
-        this.lectures = ICS.db.getLectures(params.courseId);
+        var sameCourse = this.currentCourse
+          && String(this.currentCourse.course_id) === String(params.courseId)
+          && this.lectures && this.lectures.length;
+        if (!sameCourse) {
+          this.currentCourse = this.courses.find(x => x.course_id === params.courseId) || { course_id: params.courseId, title: "...", teacher: "" };
+          this.lectures = ICS.db.getLectures(params.courseId);
+        } else {
+          // Returning to a course we're already viewing — don't refetch
+          // (that would rebuild the list and reset the panel); just put the
+          // outline panel's scroll back where it was.
+          var _self = this, _top = this._fpBodyScroll || 0;
+          this.$nextTick(function () { if (_self.$refs.fpBody) _self.$refs.fpBody.scrollTop = _top; });
+        }
       }
       else if (view === "detail" && params.subId) {
         this.currentLecture = ICS.db.getLecture(params.subId);
@@ -1368,6 +1387,15 @@ document.addEventListener("alpine:init", () => {
       }
       return "";
     },
+    // Generic section labels that precede the real topic ("课程导入：拉美概况"
+    // → "拉美概况").  Stripped only when followed by a separator and some real
+    // content, so a heading that is *just* "导论" stays intact.
+    _SECTION_LABEL: /^(课程导入|课程导论|课程概述|课程简介|本讲导入|本节导入|导论|导言|导入|引言|引子|绪论|概述|概论|总论|简介|前言|背景介绍|开场白|开场|Introduction|Intro|Overview)\s*[：:、.．·\-—]\s*(.+)$/i,
+    _stripSectionLabel(h) {
+      var m = h.match(this._SECTION_LABEL);
+      if (m && m[2].trim().length >= 3) return m[2].trim();
+      return h;
+    },
     _firstSummaryHeading(summary) {
       if (!summary) return "";
       var lines = String(summary).split(/\r?\n/);
@@ -1376,6 +1404,7 @@ document.addEventListener("alpine:init", () => {
         if (!m) continue;
         var h = m[1].trim().replace(/^[【\[]\s*|\s*[】\]]$/g, "");
         if (/课程事项提醒|Course Reminders/.test(h)) continue;
+        h = this._stripSectionLabel(h);
         return h.length > 42 ? h.slice(0, 42) + "…" : h;
       }
       return "";

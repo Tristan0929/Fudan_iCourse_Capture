@@ -1072,9 +1072,7 @@ document.addEventListener("alpine:init", () => {
         lines.push("## " + (lec.sub_title || "Untitled") + "（" + (lec.date || "") + "）");
         lines.push("");
         if (lec.summary) {
-          lines.push("### 摘要");
-          lines.push("");
-          lines.push(lec.summary);
+          lines.push(lec.summary.trim());
           lines.push("");
         }
         lines.push("---");

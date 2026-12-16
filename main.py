@@ -156,21 +156,6 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
                 for u in unprocessed if u["sub_id"] not in new_ids
             ]
             new_lectures.extend(retry_only)
-            if config.RESUMMARIZE:
-                # Batch re-summary: redo every lecture that already has a
-                # transcript (reusing it — no ASR), so the new 1:4 prompt
-                # refreshes old over-compressed summaries.
-                have = {str(l["sub_id"]) for l in new_lectures}
-                added = 0
-                for u in db.get_transcribed_lectures(course_id):
-                    if str(u["sub_id"]) not in have:
-                        new_lectures.append({
-                            "sub_id": u["sub_id"], "sub_title": u["sub_title"],
-                            "date": u["date"],
-                        })
-                        added += 1
-                if added:
-                    reporter.info(f"  [Re-summary] +{added} transcribed lecture(s) to redo")
             reporter.course_new_count(len(new_lectures))
             if not new_lectures:
                 continue
@@ -278,7 +263,8 @@ def _drive_lectures(client: ICourseClient, db: Database,
             max_run_attempts = 3
             succeeded = False
             for attempt in range(1, max_run_attempts + 1):
-                _check_session(client)
+                if not config.RESUMMARIZE:   # DB-only re-summary has no VPN session
+                    _check_session(client)
                 try:
                     summary = runner.run(
                         course_id, course_title, lecture, next_info=next_info,
@@ -301,7 +287,7 @@ def _drive_lectures(client: ICourseClient, db: Database,
                     if attempt < max_run_attempts:
                         time.sleep(2)
 
-            if not succeeded and not config.USE_OFFICIAL_TRANSCRIPT:
+            if not succeeded and not config.USE_OFFICIAL_TRANSCRIPT and not config.RESUMMARIZE:
                 reporter.info(
                     f"    [Fallback] {sub_id} failed {max_run_attempts} ASR attempts; "
                     "trying official transcript once..."
@@ -447,9 +433,45 @@ def run():
         config.SMTP_EMAIL and config.SMTP_PASSWORD
     ) else None
 
+    email_items: list = []
+
+    # ── Re-summary mode: DB-only, NO iCourse account access ────────────
+    # Re-run the (updated) prompt over transcripts already stored on the
+    # data branch.  No login, no crawling, no video/audio/PPT fetching —
+    # nothing touches the iCourse account.  Only the local DB + the LLM API.
+    if config.RESUMMARIZE:
+        if not config.COURSE_IDS:
+            reporter.info("[Re-summary] RESUMMARIZE set but no COURSE_IDS — nothing to do.")
+            reporter.run_footer()
+            return
+        reporter.info(
+            "[Re-summary mode] DB-only: no iCourse login, no crawling, no downloads."
+        )
+        all_lectures: list = []
+        for course_id in config.COURSE_IDS:
+            lecs = db.get_transcribed_lectures(course_id)
+            title = lecs[0]["course_title"] if lecs else course_id
+            for lec in lecs:
+                all_lectures.append((course_id, title, lec))
+        reporter.info(
+            f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
+            f"across {len(config.COURSE_IDS)} course(s)."
+        )
+        scheduler = Scheduler(reporter=reporter)
+        try:
+            _drive_lectures(
+                None, db, scheduler, transcriber, summarizer, reporter,
+                all_lectures, email_items,
+            )
+        finally:
+            scheduler.shutdown()
+        # Intentionally skip _send_email: re-summary refreshes existing
+        # (already-emailed) lectures; re-sending would spam the inbox.
+        reporter.run_footer()
+        return
+
     vpn = login_with_retry()
     client = ICourseClient(vpn)
-    email_items: list = []
 
     # Discover new semesters every run; only fetch catalogs not yet stored.
     _crawl_semester_catalog(client, db, reporter)

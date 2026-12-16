@@ -198,9 +198,12 @@ class Database:
         refresh existing summaries without re-doing ASR."""
         with self._lock:
             rows = self.conn.execute(
-                "SELECT sub_id, sub_title, date FROM lectures "
-                "WHERE course_id = ? AND transcript IS NOT NULL "
-                "AND TRIM(transcript) != ''",
+                "SELECT l.sub_id, l.sub_title, l.date, "
+                "       COALESCE(c.title, l.course_id) AS course_title "
+                "FROM lectures l LEFT JOIN courses c USING(course_id) "
+                "WHERE l.course_id = ? AND l.transcript IS NOT NULL "
+                "AND TRIM(l.transcript) != '' "
+                "ORDER BY l.date, l.sub_id",
                 (course_id,),
             ).fetchall()
         return [dict(row) for row in rows]

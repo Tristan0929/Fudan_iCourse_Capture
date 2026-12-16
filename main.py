@@ -262,8 +262,10 @@ def _drive_lectures(client: ICourseClient, db: Database,
         client, db, scheduler, transcriber, summarizer, reporter,
     )
 
-    first_course, _, first_lec = all_lectures[0]
-    runner.prefetch_first(first_course, str(first_lec["sub_id"]))
+    # Re-summary runs reuse stored transcripts, so don't prefetch any audio.
+    if not config.RESUMMARIZE:
+        first_course, _, first_lec = all_lectures[0]
+        runner.prefetch_first(first_course, str(first_lec["sub_id"]))
 
     for i, (course_id, course_title, lecture) in enumerate(all_lectures):
         sub_id = str(lecture["sub_id"])

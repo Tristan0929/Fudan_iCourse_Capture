@@ -106,6 +106,27 @@ class LectureRunner:
                 return None
             return existing["summary"]
 
+        # ── Fast re-summary path ───────────────────────────────────────
+        # Under RESUMMARIZE, when the transcript already exists, skip ALL
+        # media work — NO video/audio download, NO ASR, NO PPT re-fetch/OCR,
+        # NO prefetch of the next lecture.  Just re-run the (updated 1:4)
+        # prompt over the stored transcript + already-OCR'd PPT text.  This
+        # is what makes a re-summary fast and cheap.
+        if config.RESUMMARIZE and existing and (existing.get("transcript") or "").strip():
+            transcript = existing["transcript"]
+            self._reporter.info(
+                f"    [Re-summary] Reusing stored transcript "
+                f"({len(transcript)} chars) — no download / ASR / OCR."
+            )
+            summary = self._summarize(sub_id, course_title, transcript, None)
+            if summary is None:
+                return None
+            self._db.mark_processed(sub_id)
+            self._db.clear_error(sub_id)
+            elapsed = time.time() - t_start
+            self._reporter.lecture_done(course_title, sub_title, elapsed)
+            return summary
+
         # ── Phase B — submit PPT pipeline (fetch + dedup, no OCR yet) ──
         # OCR is deferred (defer_ocr=True) so ASR in Phase D gets exclusive
         # CPU.  OCR will be submitted in Phase E (handle.drain()).

@@ -1408,7 +1408,7 @@
             </button>
             <button @click.stop="generateTitle(t.sub_id)" :disabled="titleBusy[t.sub_id] || t.state !== 'ready'"
                     class="flex-shrink-0 self-center mr-1 p-1 rounded hover:bg-amber-100 disabled:opacity-40"
-                    :title="titleMap[t.sub_id] ? 'AI 重新生成标题' : 'AI 生成标题（基于摘要）'">
+                    :title="titleMap[t.sub_id] ? 'AI 重新生成标题（用课程问答的模型，前端直接生成）' : 'AI 生成标题（用课程问答的模型，前端直接生成）'">
               <svg x-show="titleBusy[t.sub_id]" class="w-3.5 h-3.5 animate-spin text-amber-500" viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"/>
                 <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>

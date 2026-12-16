@@ -286,8 +286,7 @@ document.addEventListener("alpine:init", () => {
     trashList: [], trashSha: null, trashedIds: {}, trashBusy: false,
     // Floating outline/nav panel (context-aware; resizable, collapsible, draggable)
     fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
-    _fpPptLines: {},
-    titleMap: {}, titleBusy: {},   // AI-generated lecture titles (sub_id -> {title,...})
+    titleMap: {}, titleBusy: {}, titleSha: null,   // AI lecture titles (sub_id -> {title,...})
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -398,8 +397,6 @@ document.addEventListener("alpine:init", () => {
       else if (view === "lectures" && params.courseId) {
         this.currentCourse = this.courses.find(x => x.course_id === params.courseId) || { course_id: params.courseId, title: "...", teacher: "" };
         this.lectures = ICS.db.getLectures(params.courseId);
-        try { this._fpPptLines = ICS.db.getFirstPptLines(params.courseId) || {}; }
-        catch (e) { this._fpPptLines = {}; }
       }
       else if (view === "detail" && params.subId) {
         this.currentLecture = ICS.db.getLecture(params.subId);
@@ -1330,24 +1327,44 @@ document.addEventListener("alpine:init", () => {
       // 0) an AI-generated title always wins
       var ai = (this.titleMap || {})[lec.sub_id];
       if (ai && ai.title) return ai.title;
-      // 1) first clean line of the earliest PPT OCR page
-      var t = this._cleanTopicLine((this._fpPptLines || {})[lec.sub_id]);
+      // 1) the first real (non-reminder) ### heading — usually the cleanest
+      //    topic ("导论：…", "亚非作家运动的分裂…").
+      var t = this._firstSummaryHeading(lec.summary);
       if (t) return t;
-      // 2) first non-reminder ### heading of the summary
-      t = this._firstSummaryHeading(lec.summary);
+      // 2) no content heading (the top heading is just 【课程事项提醒】): pull
+      //    a "本节课…" topic-preview sentence from the reminder/intro body.
+      t = this._reminderTopicSentence(lec.summary);
       if (t) return t;
       // 3) fall back to the date/period
       return lec.sub_title || ("课次 " + lec.sub_id);
     },
-    _cleanTopicLine(text) {
-      if (!text) return "";
-      var lines = String(text).split(/\r?\n/);
-      for (var i = 0; i < lines.length; i++) {
-        var ln = lines[i].replace(/^[\s\-*•·.、。_=|>#]+/, "").trim();
-        if (ln.length < 2) continue;
-        if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(ln)) continue;  // a date line
-        if (/^(第\s*\d+\s*[-–]?\s*\d*\s*节|page\s*\d+|\d+\s*\/\s*\d+)$/i.test(ln)) continue;
-        return ln.length > 42 ? ln.slice(0, 42) + "…" : ln;
+    // Pull a "本节课/本讲…" preview sentence out of the summary, but only when
+    // it actually describes the lecture's topic — skip logistics reminders
+    // (homework, breaks, workshops) so those never become a bad title.
+    _TOPIC_LEAD: /^(本节课|本讲|这节课|本次课|本堂课)/,
+    _TOPIC_VERB: /(为|以|是|围绕|探讨|讲授|讲述|讲解|分析|梳理|聚焦|介绍|延续|核心问题|主题|关注|探讨的是|讨论)/,
+    _LOGISTICS: /(作业|截止|提交|休息|分组|小组活动|工作坊|幻灯片|eLearning|讲义|评分|签到|考勤|测验|小测|名单|分享了|截止时间|deadline|workshop|handout)/i,
+    _reminderTopicSentence(summary) {
+      if (!summary) return "";
+      // Look only near the top (the reminder/intro sections sit first).
+      var head = String(summary).slice(0, 1400);
+      var sentences = head.split(/[\n。！？!?]+/);
+      for (var i = 0; i < sentences.length; i++) {
+        var s = sentences[i]
+          .replace(/^\s*#{3,5}\s*/, "")
+          .replace(/^\s*[【\[][^】\]]*[】\]]\s*/, "")   // strip a leading 【…】 tag
+          .replace(/^[\s\-*>]+/, "")
+          .trim();
+        if (!this._TOPIC_LEAD.test(s)) continue;
+        if (this._LOGISTICS.test(s)) continue;
+        if (!this._TOPIC_VERB.test(s)) continue;
+        // Drop the "本节课…" lead-in (incl. "的核心问题是/的主题是") to get
+        // the core phrase.
+        var core = s.replace(this._TOPIC_LEAD, "")
+          .replace(/^(的?(核心问题|主题|重点|主要内容|核心)?(是|为))?[：:，,、\s]*/, "")
+          .trim();
+        var out = (core.length >= 4 ? core : s);
+        return out.length > 42 ? out.slice(0, 42) + "…" : out;
       }
       return "";
     },
@@ -1406,63 +1423,96 @@ document.addEventListener("alpine:init", () => {
       var creds = _loadCreds();
       if (!creds?.token || !this.repoOwner || !this.repoName) return;
       try {
-        this.titleMap = await ICS.github.getTitles(this.repoOwner, this.repoName, creds.token) || {};
+        var r = await ICS.github.getTitles(this.repoOwner, this.repoName, creds.token);
+        this.titleMap = (r && r.map) || {};
+        this.titleSha = r ? r.sha : null;
       } catch (e) {
         console.warn("loadTitles failed:", e && e.message);
       }
     },
+    // The LLM config used by 课程问答 (course Q&A) — stored client-side, so we
+    // can generate titles directly in the browser, no cloud round-trip.
+    _agentLLMConfig() {
+      var c = (this.agent && this.agent.config) ? this.agent.config : null;
+      if (!c || !c.url || !c.model) {
+        try { c = JSON.parse(localStorage.getItem("ics_agent_config") || "null"); } catch (e) { c = null; }
+      }
+      if (!c || !c.url || !c.model) return null;
+      if (c.provider !== "custom" && !c.apiKey) return null;   // need a key
+      return c;
+    },
+    async _llmComplete(config, prompt, maxTokens) {
+      var base = String(config.url || "").trim().replace(/\/+$/, "");
+      var url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+      var limitKey = config.provider === "openai" ? "max_completion_tokens" : "max_tokens";
+      var body = { model: config.model, messages: [{ role: "user", content: prompt }], stream: false };
+      body[limitKey] = maxTokens || 200;
+      if (config.provider === "deepseek") body.thinking = { type: "disabled" };  // avoid empty content
+      var res = await fetch(url, {
+        method: "POST",
+        redirect: "error",
+        headers: { "Content-Type": "application/json", ...(config.apiKey ? { Authorization: "Bearer " + config.apiKey } : {}) },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) throw new Error("API key 被拒绝（401/403）");
+        throw new Error("模型返回 HTTP " + res.status);
+      }
+      var data = await res.json();
+      var msg = data && data.choices && data.choices[0] && data.choices[0].message;
+      return (msg && msg.content ? String(msg.content) : "").trim();
+    },
+    _TITLE_PROMPT:
+      "下面是一节课的学习笔记。请用一句话概括这节课的主题，作为目录标题。\n" +
+      "要求：不超过20个汉字（若笔记以英文为主，则用英文、不超过8个单词）；" +
+      "只输出标题本身，不要引号、书名号、句号或任何解释说明。\n\n笔记：\n",
+    _cleanAiTitle(raw) {
+      if (!raw || !raw.trim()) return "";
+      var line = raw.trim().split(/\r?\n/)[0].trim();
+      line = line.replace(/^[“”"'《》\s]+|[“”"'《》\s]+$/g, "").replace(/[。.]+$/, "").trim();
+      return line.slice(0, 40);
+    },
+    async _saveTitle(subId, entry) {
+      // Persist to titles.json on the meta branch (so it syncs + survives
+      // reloads).  Re-reads first so a concurrent write isn't clobbered.
+      var creds = _loadCreds();
+      if (!creds?.token || !this.repoOwner || !this.repoName) return;
+      var owner = this.repoOwner, repo = this.repoName, token = creds.token;
+      var cur = await ICS.github.getTitles(owner, repo, token);
+      var map = (cur && cur.map) || {};
+      map[String(subId)] = entry;
+      this.titleSha = await ICS.github.putTitles(owner, repo, token, map, cur ? cur.sha : null);
+      this.titleMap = map;
+    },
     async generateTitle(subId) {
       subId = String(subId);
       if (this.titleBusy[subId]) return;
-      var creds = _loadCreds();
-      var token = creds?.token || "";
-      var owner = this.repoOwner, repo = this.repoName;
-      var branch = (this.config && this.config.codeBranch) || "main";
-      if (!token || !owner || !repo) { this._toast("请先完成连接登录", "error"); return; }
+      // Use the client-side 课程问答 LLM — direct browser call, no cloud.
+      var config = this._agentLLMConfig();
+      if (!config) {
+        this._toast("请先在『课程问答』里配置模型并勾选「记住 API key」", "error");
+        return;
+      }
+      var lec = (this.lectures || []).find(function (l) { return String(l.sub_id) === subId; });
+      var summary = (lec && lec.summary)
+        || (this.currentLecture && String(this.currentLecture.sub_id) === subId ? this.currentLecture.summary : "")
+        || "";
+      if (!summary.trim()) { this._toast("本节暂无摘要，无法生成标题", "error"); return; }
       this.titleBusy[subId] = true;
       try {
-        // Pre-check: any model key configured at all? If not, skip the cloud.
-        try {
-          var names = await this._loadSecretNames(false);
-          if (names && !this._LLM_KEY_SECRETS.some(function (n) { return names.has(n); })) {
-            this._toast("未配置 API，无法生成（请先在仓库 Secrets 设置模型 key）", "error");
-            return;
-          }
-        } catch (e) { /* can't list secrets — proceed to cloud anyway */ }
-        // Fast path: hand the workflow the summary we already have in memory,
-        // so it skips decrypting the whole DB (and needs no STUID/password).
-        var lec = (this.lectures || []).find(function (l) { return String(l.sub_id) === subId; });
-        var summary = (lec && lec.summary)
-          || (this.currentLecture && String(this.currentLecture.sub_id) === subId ? this.currentLecture.summary : "")
-          || "";
-        var since = Date.now() - 10000;
-        await ICS.github.triggerGenerateTitleWorkflow(owner, repo, branch, token, [subId], "", summary);
-        this._toast("已触发 AI 生成，等待云端运行…（约 1 分钟）", "success");
-        var run = null;
-        for (var i = 0; i < 80; i++) {            // poll up to ~4 min
-          await new Promise(function (r) { setTimeout(r, 3000); });
-          var latest = null;
-          try {
-            latest = await ICS.github.getLatestWorkflowRun(owner, repo, "generate_title.yml", token);
-          } catch (e) { continue; }
-          if (!latest) continue;
-          if (new Date(latest.created_at).getTime() < since) continue;
-          run = latest;
-          if (latest.status === "completed") break;
-        }
-        if (!run || run.status !== "completed") {
-          this._toast("等待超时，请稍后到 Actions 查看，或刷新页面。", "error");
-          return;
-        }
-        if (run.conclusion === "success") {
-          await this.loadTitles();
-          var got = (this.titleMap || {})[subId];
-          this._toast(got && got.title ? ("已生成：" + got.title) : "生成完成，但未得到标题（看日志）", got && got.title ? "success" : "error");
-        } else {
-          this._toast("生成失败（" + (run.conclusion || "失败") + "），见运行日志。", "error");
-        }
+        var raw = await this._llmComplete(config, this._TITLE_PROMPT + summary.slice(0, 4000), 200);
+        var title = this._cleanAiTitle(raw);
+        if (!title) throw new Error("模型未返回有效标题");
+        var entry = { title: title, model: (config.provider || "") + ":" + (config.model || ""), generated_at: new Date().toISOString() };
+        var merged = Object.assign({}, this.titleMap);
+        merged[subId] = entry;
+        this.titleMap = merged;
+        this._toast("已生成：" + title, "success");
+        // Persist to the meta branch (best-effort — title already shows).
+        try { await this._saveTitle(subId, entry); }
+        catch (e) { this._toast("已生成，但云端保存失败（刷新后可能需重生成）：" + (e && e.message || ""), "error"); }
       } catch (e) {
-        this._toast(e?.message || "触发失败", "error");
+        this._toast(e?.message || "生成失败", "error");
       } finally {
         this.titleBusy[subId] = false;
       }

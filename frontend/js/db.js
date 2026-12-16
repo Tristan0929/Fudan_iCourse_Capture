@@ -254,25 +254,6 @@ function _getPptPages(subId, db = _db) {
   `, [subId], db);
 }
 
-function _getFirstPptLines(courseId) {
-  // First OCR'd PPT page (earliest created_sec) per lecture in a course —
-  // used to derive a lecture "topic" for the floating outline panel.  One
-  // query for the whole course; returns { sub_id: firstPageText }.
-  var rows = _queryAll(`
-    SELECT p.sub_id AS sub_id, p.text AS text, p.created_sec AS created_sec
-    FROM ppt_pages p
-    JOIN lectures l ON l.sub_id = p.sub_id
-    WHERE l.course_id = ? AND p.ocr_status = 'done'
-      AND p.text IS NOT NULL AND p.text != ''
-    ORDER BY p.sub_id, p.created_sec ASC, p.page_num ASC
-  `, [String(courseId)]);
-  var map = {};
-  for (var i = 0; i < rows.length; i++) {
-    if (!(rows[i].sub_id in map)) map[rows[i].sub_id] = rows[i].text;
-  }
-  return map;
-}
-
 function _searchSummaries(query, courseIds, page, pageSize, domains) {
   if (!query?.trim()) return { results: [], page: 1, hasMore: false };
   page = page || 1;
@@ -553,7 +534,6 @@ window.ICS.db = {
   getLectures: _getLectures,
   getLecture: _getLecture,
   getPptPages: _getPptPages,
-  getFirstPptLines: _getFirstPptLines,
   searchSummaries: _searchSummaries,
   getAllCoursesTerms: _getAllCoursesTerms,
   searchAllCourses: _searchAllCourses,

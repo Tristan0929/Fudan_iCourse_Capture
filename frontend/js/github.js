@@ -531,7 +531,7 @@ async function _putTrash(owner, repo, token, list, sha) {
 async function _getTitles(owner, repo, token) {
   const url = `${_GH_API}/repos/${owner}/${repo}/contents/titles.json?ref=meta`;
   const res = await fetch(url, { headers: _ghHeaders(token) });
-  if (res.status === 404) return {};
+  if (res.status === 404) return { map: {}, sha: null };
   if (!res.ok) throw new Error(`读取标题失败 (${res.status})`);
   const data = await res.json();
   let map = {};
@@ -539,36 +539,28 @@ async function _getTitles(owner, repo, token) {
     map = JSON.parse(decodeURIComponent(escape(atob((data.content || "").replace(/\n/g, "")))));
   } catch { map = {}; }
   if (!map || typeof map !== "object" || Array.isArray(map)) map = {};
-  return map;
+  return { map, sha: data.sha };
 }
 
-async function _triggerGenerateTitleWorkflow(owner, repo, ref, token, subIds, courseId, summary) {
-  const url = `${_GH_API}/repos/${owner}/${repo}/actions/workflows/generate_title.yml/dispatches`;
-  const inputs = {};
-  if (subIds && subIds.length) {
-    inputs.sub_ids = (Array.isArray(subIds) ? subIds : [])
-      .map(String).map((s) => s.trim()).filter(Boolean).join(",");
-  }
-  if (courseId) inputs.course_id = String(courseId);
-  // Fast path: pass the summary the frontend already has, so the workflow
-  // skips decrypting the whole DB (and needs no STUID/UISPSW).  Capped well
-  // under GitHub's per-input limit; the opening is enough for a title.
-  if (summary) inputs.summary = String(summary).slice(0, 6000);
-  if (!inputs.sub_ids && !inputs.course_id) throw new Error("没有要生成标题的课次");
+async function _putTitles(owner, repo, token, map, sha) {
+  const url = `${_GH_API}/repos/${owner}/${repo}/contents/titles.json`;
+  const body = {
+    message: "chore: update AI lecture titles",
+    content: btoa(unescape(encodeURIComponent(JSON.stringify(map || {}, null, 2) + "\n"))),
+    branch: "meta",
+  };
+  if (sha) body.sha = sha;
   const res = await fetch(url, {
-    method: "POST",
+    method: "PUT",
     headers: { ..._ghHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ ref: ref || "main", inputs }),
+    body: JSON.stringify(body),
   });
-  if (res.status === 204) return;
-  const body = await res.text();
-  if (res.status === 403 || res.status === 404) {
-    throw new Error(
-      "无法触发生成标题 workflow。请确认 PAT 已开启 Actions: Read and write 权限。" +
-      `服务端返回：${res.status} ${body}`
-    );
+  if (!res.ok) {
+    const b = await res.text().catch(() => "");
+    throw new Error(`写入标题失败 (${res.status}): ${b}`);
   }
-  throw new Error(`GitHub API error ${res.status}: ${body}`);
+  const data = await res.json();
+  return data.content ? data.content.sha : null;
 }
 
 window.ICS.github = {
@@ -593,6 +585,6 @@ window.ICS.github = {
   getTrash: _getTrash,
   putTrash: _putTrash,
   getTitles: _getTitles,
-  triggerGenerateTitleWorkflow: _triggerGenerateTitleWorkflow,
+  putTitles: _putTitles,
   listSecretNames: _listSecretNames,
 };

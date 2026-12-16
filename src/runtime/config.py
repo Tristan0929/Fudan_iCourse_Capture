@@ -33,15 +33,14 @@ USER_AGENT = (
 #    本地运行时设置同名环境变量。不要把 API Key 写进代码。
 # 缺少密钥、地址或模型时自动跳过。将 models 设为 [] 即可停用该供应商。
 MODEL_PROVIDERS: list[dict] = [
-    # 主力：DeepSeek 官方接口。模型名以 DeepSeek 官方 /models 列表为准。
-    # 先 flash 后 pro（2026-12 调整）：
-    #   · deepseek-flash 现为 V4.1-Flash，更新一代；在 MMLU-Pro 上与旧的
-    #     V4-Pro 基本打平，推理/代码更强，价格约为 pro 的 1/3，并发上限更高。
-    #   · 本项目任务是「整理已有录音稿成笔记」，知识都在稿子里，不吃模型自身
-    #     的专家知识，故 pro 的唯一优势（冷门知识 recall）在此用不到——
-    #     flash 足够甚至更好，还更省更快。
-    #   · DeepSeek 自 2026-09 起退役 V4-Pro，并将 v4-pro 请求重定向到
-    #     V4.1-Flash（待 V4.1-Pro 上线），所以 pro 仅作同家兜底保留。
+    # 兜底顺序（2026-12-17 调整）：deepseek-flash → Gemini → deepseek-v4-pro → 魔搭。
+    #   · deepseek-flash（V4.1-Flash）为主力：整理录音稿成笔记不吃模型自身知识，
+    #     flash 足够且更省更快，价格约 pro 的 1/3、并发更高。
+    #   · 其次 Gemini：DeepSeek 触发内容风控（学术政治/历史内容常拒）或不可用时接管，
+    #     且其笔记详细度口碑好，故提到 v4-pro 之前。
+    #   · 再退到 deepseek-v4-pro（同 DeepSeek 端点，另起名避免被合并），最后魔搭。
+    # 注意：resolve_model_providers 会把【同名】供应商合并到第一个，所以 v4-pro 用
+    # 独立名 deepseek_pro（共用 DEEPSEEK_API_KEY / 端点），才能排到 Gemini 之后。
     {
         "name": "deepseek",
         "api_key_env": "DEEPSEEK_API_KEY",
@@ -49,14 +48,10 @@ MODEL_PROVIDERS: list[dict] = [
         "default_base_url": "https://api.deepseek.com/v1",
         "models": [
             "deepseek-flash",
-            "deepseek-v4-pro",
         ],
     },
-    # 兜底：Gemini。DeepSeek 触发内容风控（如 400 Content Exists Risk）
-    # 或整体不可用时自动接管——学术政治/历史内容 DeepSeek 常拒，这里是主要救命稻草。
-    # 用滚动别名 gemini-flash-latest：它永远指向当前 Flash，Google 下线旧版时
-    # 不会 404（旧的 gemini-2.5-flash 已过时，正是它导致线上 404）。
-    # gemini-3.8-flash 为当前已 GA 的显式名，作为别名之外的二次兜底。
+    # 第一兜底：Gemini。用滚动别名 gemini-flash-latest（永远指向当前 Flash，
+    # Google 下线旧版时不会 404）；gemini-3.8-flash 为显式名作二次兜底。
     {
         "name": "gemini",
         "api_key_env": "GEMINI_API_KEY",
@@ -65,6 +60,17 @@ MODEL_PROVIDERS: list[dict] = [
         "models": [
             "gemini-flash-latest",
             "gemini-3.8-flash",
+        ],
+    },
+    # 第二兜底：DeepSeek V4-Pro（同家端点，独立名避免与上面的 deepseek 合并）。
+    # DeepSeek 自 2026-09 起退役 V4-Pro，并将其请求重定向到 V4.1-Flash，故仅作兜底。
+    {
+        "name": "deepseek_pro",
+        "api_key_env": "DEEPSEEK_API_KEY",
+        "base_url_env": "DEEPSEEK_BASE_URL",
+        "default_base_url": "https://api.deepseek.com/v1",
+        "models": [
+            "deepseek-v4-pro",
         ],
     },
     # 第三兜底：ModelScope（魔搭，用 DASHSCOPE_API_KEY 存魔搭 token）。排在 DeepSeek、

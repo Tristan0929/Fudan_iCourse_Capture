@@ -257,6 +257,11 @@ def _parse_course_subs(raw: str) -> dict:
 
 COURSE_SUBS = _parse_course_subs(os.environ.get("COURSE_SUBS", ""))
 
+# 批量重做摘要：对「已有逐字稿」的课次，无论是否已处理，都用当前 prompt
+# （现为 1:4）重新生成摘要。复用已存转录，不重新下载视频/做 ASR，故很快、很省。
+# 用于一次性把旧的过度精简（1:7/1:8）的摘要刷新成更详细的版本。
+RESUMMARIZE = os.environ.get("RESUMMARIZE", "").strip().lower() in ("1", "true", "yes")
+
 # COURSE_SUBS 里列出的课程自动并入 COURSE_IDS（去重、保序），
 # 这样既有的 COURSE_IDS 处理流程无需改动即可一并处理它们。
 for _cid in COURSE_SUBS:

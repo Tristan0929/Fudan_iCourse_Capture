@@ -92,7 +92,8 @@ class LectureRunner:
 
         existing = self._db.get_lecture(sub_id)
         # ── Phase A — short-circuit if a summary already exists ─────────
-        if self._has_summary(existing):
+        # (skipped under RESUMMARIZE so existing summaries get regenerated)
+        if self._has_summary(existing) and not config.RESUMMARIZE:
             self._reporter.lecture_skip_v2_done(
                 sub_title, len(existing["summary"])
             )

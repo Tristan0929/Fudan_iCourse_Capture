@@ -192,6 +192,19 @@ class Database:
             ).fetchall()
         return {row["sub_id"] for row in rows}
 
+    def get_transcribed_lectures(self, course_id: str) -> list[dict]:
+        """Lectures that already have a transcript (for batch re-summary).
+        Returns them regardless of processed_at so a re-summary run can
+        refresh existing summaries without re-doing ASR."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT sub_id, sub_title, date FROM lectures "
+                "WHERE course_id = ? AND transcript IS NOT NULL "
+                "AND TRIM(transcript) != ''",
+                (course_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_unprocessed_lectures(self, course_id: str | None = None,
                                   max_errors: int = 6) -> list[dict]:
         """Return lectures that need (re-)processing in this run."""

@@ -156,6 +156,21 @@ def _enumerate_lectures(client: ICourseClient, db: Database,
                 for u in unprocessed if u["sub_id"] not in new_ids
             ]
             new_lectures.extend(retry_only)
+            if config.RESUMMARIZE:
+                # Batch re-summary: redo every lecture that already has a
+                # transcript (reusing it — no ASR), so the new 1:4 prompt
+                # refreshes old over-compressed summaries.
+                have = {str(l["sub_id"]) for l in new_lectures}
+                added = 0
+                for u in db.get_transcribed_lectures(course_id):
+                    if str(u["sub_id"]) not in have:
+                        new_lectures.append({
+                            "sub_id": u["sub_id"], "sub_title": u["sub_title"],
+                            "date": u["date"],
+                        })
+                        added += 1
+                if added:
+                    reporter.info(f"  [Re-summary] +{added} transcribed lecture(s) to redo")
             reporter.course_new_count(len(new_lectures))
             if not new_lectures:
                 continue

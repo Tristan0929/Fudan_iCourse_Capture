@@ -18,6 +18,11 @@ on:
         required: false
         default: ""
         type: string
+      resummarize:
+        description: "Re-summarize ALL lectures that already have a transcript (reuse transcript, no ASR) with the current 1:4 prompt"
+        required: false
+        default: false
+        type: boolean
       use_official_transcript:
         description: "Use official iCourse transcripts instead of ASR"
         required: false
@@ -200,6 +205,7 @@ jobs:
           UIS_TOTP_SECRET: ${{ secrets.UIS_TOTP_SECRET }}
           COURSE_IDS: ${{ inputs.course_ids }}
           COURSE_SUBS: ${{ inputs.course_subs }}
+          RESUMMARIZE: ${{ inputs.resummarize && '1' || '' }}
           USE_OFFICIAL_TRANSCRIPT: ${{ inputs.use_official_transcript && '1' || '' }}
           MINOR_LANG_MODE: ${{ inputs.minor_lang_mode && '1' || '' }}
           SMTP_EMAIL: ${{ secrets.SMTP_EMAIL }}

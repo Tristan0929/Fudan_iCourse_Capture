@@ -33,17 +33,23 @@ USER_AGENT = (
 #    本地运行时设置同名环境变量。不要把 API Key 写进代码。
 # 缺少密钥、地址或模型时自动跳过。将 models 设为 [] 即可停用该供应商。
 MODEL_PROVIDERS: list[dict] = [
-    # 主力：DeepSeek 官方接口。模型名以 DeepSeek 官方 /models 列表为准，
-    # 当前有效的是 deepseek-v4-pro（强，笔记质量优先）与 deepseek-flash（快）。
-    # 先 pro 后 flash：pro 失败（限流等）时同家快速兜底，仍走 DeepSeek。
+    # 主力：DeepSeek 官方接口。模型名以 DeepSeek 官方 /models 列表为准。
+    # 先 flash 后 pro（2026-12 调整）：
+    #   · deepseek-flash 现为 V4.1-Flash，更新一代；在 MMLU-Pro 上与旧的
+    #     V4-Pro 基本打平，推理/代码更强，价格约为 pro 的 1/3，并发上限更高。
+    #   · 本项目任务是「整理已有录音稿成笔记」，知识都在稿子里，不吃模型自身
+    #     的专家知识，故 pro 的唯一优势（冷门知识 recall）在此用不到——
+    #     flash 足够甚至更好，还更省更快。
+    #   · DeepSeek 自 2026-09 起退役 V4-Pro，并将 v4-pro 请求重定向到
+    #     V4.1-Flash（待 V4.1-Pro 上线），所以 pro 仅作同家兜底保留。
     {
         "name": "deepseek",
         "api_key_env": "DEEPSEEK_API_KEY",
         "base_url_env": "DEEPSEEK_BASE_URL",
         "default_base_url": "https://api.deepseek.com/v1",
         "models": [
-            "deepseek-v4-pro",
             "deepseek-flash",
+            "deepseek-v4-pro",
         ],
     },
     # 兜底：Gemini。DeepSeek 触发内容风控（如 400 Content Exists Risk）

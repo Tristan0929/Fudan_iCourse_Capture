@@ -287,6 +287,7 @@ document.addEventListener("alpine:init", () => {
     // Floating outline/nav panel (context-aware; resizable, collapsible, draggable)
     fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
     _fpPptLines: {},
+    titleMap: {}, titleBusy: {},   // AI-generated lecture titles (sub_id -> {title,...})
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -373,7 +374,8 @@ document.addEventListener("alpine:init", () => {
 
         this.courses = this._sortCoursesByStar(ICS.db.getCourses());
         this.view = "courses";
-        this.loadTrash();  // fire-and-forget; hides trashed courses once loaded
+        this.loadTrash();   // fire-and-forget; hides trashed courses once loaded
+        this.loadTitles();  // fire-and-forget; AI titles for the outline panel
       } catch (e) {
         this.error = e.message;
         this.view = "error";
@@ -1279,6 +1281,9 @@ document.addEventListener("alpine:init", () => {
       });
     },
     _lectureTopic(lec) {
+      // 0) an AI-generated title always wins
+      var ai = (this.titleMap || {})[lec.sub_id];
+      if (ai && ai.title) return ai.title;
       // 1) first clean line of the earliest PPT OCR page
       var t = this._cleanTopicLine((this._fpPptLines || {})[lec.sub_id]);
       if (t) return t;
@@ -1337,6 +1342,70 @@ document.addEventListener("alpine:init", () => {
         var els = root.querySelectorAll("h3, h4, h5");
         if (els[idx]) els[idx].scrollIntoView({ behavior: "smooth", block: "start" });
       });
+    },
+    // Go up one level in the hierarchy (detail -> lectures -> courses)
+    get fpCanGoUp() { return this.view === "lectures" || this.view === "detail"; },
+    fpGoUp() {
+      if (this.view === "detail") {
+        var cid = this.currentLecture && this.currentLecture.course_id;
+        if (cid) this.navigate("lectures", { courseId: cid });
+        else this.navigate("courses");
+      } else if (this.view === "lectures") {
+        this.navigate("courses");
+      }
+    },
+
+    // ── AI-generated lecture titles ────────────────────────────────────
+    async loadTitles() {
+      var creds = _loadCreds();
+      if (!creds?.token || !this.repoOwner || !this.repoName) return;
+      try {
+        this.titleMap = await ICS.github.getTitles(this.repoOwner, this.repoName, creds.token) || {};
+      } catch (e) {
+        console.warn("loadTitles failed:", e && e.message);
+      }
+    },
+    async generateTitle(subId) {
+      subId = String(subId);
+      if (this.titleBusy[subId]) return;
+      var creds = _loadCreds();
+      var token = creds?.token || "";
+      var owner = this.repoOwner, repo = this.repoName;
+      var branch = (this.config && this.config.codeBranch) || "main";
+      if (!token || !owner || !repo) { this._toast("请先完成连接登录", "error"); return; }
+      this.titleBusy[subId] = true;
+      try {
+        var since = Date.now() - 10000;
+        await ICS.github.triggerGenerateTitleWorkflow(owner, repo, branch, token, [subId], "");
+        this._toast("已触发 AI 生成，等待云端运行…（约 1–2 分钟）", "success");
+        var run = null;
+        for (var i = 0; i < 80; i++) {            // poll up to ~4 min
+          await new Promise(function (r) { setTimeout(r, 3000); });
+          var latest = null;
+          try {
+            latest = await ICS.github.getLatestWorkflowRun(owner, repo, "generate_title.yml", token);
+          } catch (e) { continue; }
+          if (!latest) continue;
+          if (new Date(latest.created_at).getTime() < since) continue;
+          run = latest;
+          if (latest.status === "completed") break;
+        }
+        if (!run || run.status !== "completed") {
+          this._toast("等待超时，请稍后到 Actions 查看，或刷新页面。", "error");
+          return;
+        }
+        if (run.conclusion === "success") {
+          await this.loadTitles();
+          var got = (this.titleMap || {})[subId];
+          this._toast(got && got.title ? ("已生成：" + got.title) : "生成完成，但未得到标题（看日志）", got && got.title ? "success" : "error");
+        } else {
+          this._toast("生成失败（" + (run.conclusion || "失败") + "），见运行日志。", "error");
+        }
+      } catch (e) {
+        this._toast(e?.message || "触发失败", "error");
+      } finally {
+        this.titleBusy[subId] = false;
+      }
     },
 
     _searchTimeout: null,

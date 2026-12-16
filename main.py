@@ -440,8 +440,8 @@ def run():
     # data branch.  No login, no crawling, no video/audio/PPT fetching —
     # nothing touches the iCourse account.  Only the local DB + the LLM API.
     if config.RESUMMARIZE:
-        if not config.COURSE_IDS:
-            reporter.info("[Re-summary] RESUMMARIZE set but no COURSE_IDS — nothing to do.")
+        if not config.COURSE_IDS and not config.SUB_IDS:
+            reporter.info("[Re-summary] RESUMMARIZE set but no COURSE_IDS / SUB_IDS — nothing to do.")
             reporter.run_footer()
             return
         reporter.info(
@@ -449,19 +449,32 @@ def run():
         )
         all_lectures: list = []
         skipped = 0
-        for course_id in config.COURSE_IDS:
-            lecs = db.get_transcribed_lectures(course_id)
-            title = lecs[0]["course_title"] if lecs else course_id
-            for lec in lecs:
+        if config.SUB_IDS:
+            # Precise mode: re-summarize exactly these sub_ids (across courses).
+            # Lets you dial in the prompt on a lecture or two before batching.
+            for lec in db.get_transcribed_lectures(sub_ids=config.SUB_IDS):
                 if str(lec["sub_id"]) in config.EXCLUDE_SUB_IDS:
                     skipped += 1
                     continue
-                all_lectures.append((course_id, title, lec))
-        reporter.info(
-            f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
-            f"across {len(config.COURSE_IDS)} course(s)"
-            + (f"; skipping {skipped} excluded sub_id(s)." if skipped else ".")
-        )
+                all_lectures.append((lec["course_id"], lec["course_title"], lec))
+            reporter.info(
+                f"[Re-summary] {len(all_lectures)} specified lecture(s) by sub_id"
+                + (f"; skipping {skipped} excluded." if skipped else ".")
+            )
+        else:
+            for course_id in config.COURSE_IDS:
+                lecs = db.get_transcribed_lectures(course_id=course_id)
+                title = lecs[0]["course_title"] if lecs else course_id
+                for lec in lecs:
+                    if str(lec["sub_id"]) in config.EXCLUDE_SUB_IDS:
+                        skipped += 1
+                        continue
+                    all_lectures.append((course_id, title, lec))
+            reporter.info(
+                f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
+                f"across {len(config.COURSE_IDS)} course(s)"
+                + (f"; skipping {skipped} excluded sub_id(s)." if skipped else ".")
+            )
         scheduler = Scheduler(reporter=reporter)
         try:
             _drive_lectures(

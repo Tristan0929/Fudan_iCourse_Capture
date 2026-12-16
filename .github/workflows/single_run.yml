@@ -9,7 +9,7 @@ on:
         default: ""
         type: string
       sub_ids:
-        description: "Optional comma-separated sub_id(s), shared across the course_ids above (empty = all unprocessed)"
+        description: "Optional comma-separated sub_id(s). Normal run: force-retry these within course_ids. With resummarize: re-summarize ONLY these lectures (course_ids can be empty)."
         required: false
         default: ""
         type: string

@@ -192,20 +192,32 @@ class Database:
             ).fetchall()
         return {row["sub_id"] for row in rows}
 
-    def get_transcribed_lectures(self, course_id: str) -> list[dict]:
+    def get_transcribed_lectures(self, course_id: str | None = None,
+                                  sub_ids: set | list | None = None) -> list[dict]:
         """Lectures that already have a transcript (for batch re-summary).
         Returns them regardless of processed_at so a re-summary run can
-        refresh existing summaries without re-doing ASR."""
+        refresh existing summaries without re-doing ASR.
+
+        Filter by ``course_id`` (all transcribed lectures of one course), or by
+        an explicit set of ``sub_ids`` (precise, across courses — takes
+        precedence when given)."""
+        where = ["l.transcript IS NOT NULL", "TRIM(l.transcript) != ''"]
+        params: list = []
+        if sub_ids:
+            ids = [str(s) for s in sub_ids]
+            where.append(f"l.sub_id IN ({','.join('?' * len(ids))})")
+            params.extend(ids)
+        elif course_id is not None:
+            where.append("l.course_id = ?")
+            params.append(course_id)
+        sql = (
+            "SELECT l.sub_id, l.sub_title, l.date, l.course_id, "
+            "       COALESCE(c.title, l.course_id) AS course_title "
+            "FROM lectures l LEFT JOIN courses c USING(course_id) "
+            "WHERE " + " AND ".join(where) + " ORDER BY l.date, l.sub_id"
+        )
         with self._lock:
-            rows = self.conn.execute(
-                "SELECT l.sub_id, l.sub_title, l.date, "
-                "       COALESCE(c.title, l.course_id) AS course_title "
-                "FROM lectures l LEFT JOIN courses c USING(course_id) "
-                "WHERE l.course_id = ? AND l.transcript IS NOT NULL "
-                "AND TRIM(l.transcript) != '' "
-                "ORDER BY l.date, l.sub_id",
-                (course_id,),
-            ).fetchall()
+            rows = self.conn.execute(sql, params).fetchall()
         return [dict(row) for row in rows]
 
     def get_unprocessed_lectures(self, course_id: str | None = None,

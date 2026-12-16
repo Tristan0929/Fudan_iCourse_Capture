@@ -274,6 +274,13 @@ EXCLUDE_SUB_IDS = {
     s.strip() for s in os.environ.get("EXCLUDE_SUB_IDS", "").split(",") if s.strip()
 }
 
+# 指定只处理这些 sub_id（逗号分隔）。在重做摘要（RESUMMARIZE）模式下，
+# 填了它就只重跑这几节（跨课程按 sub_id 精确定位），方便先拿一两节调 prompt、
+# 看前后对比，满意后再批量跑整门课。
+SUB_IDS = {
+    s.strip() for s in os.environ.get("SUB_IDS", "").split(",") if s.strip()
+}
+
 # COURSE_SUBS 里列出的课程自动并入 COURSE_IDS（去重、保序），
 # 这样既有的 COURSE_IDS 处理流程无需改动即可一并处理它们。
 for _cid in COURSE_SUBS:

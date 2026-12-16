@@ -284,6 +284,9 @@ document.addEventListener("alpine:init", () => {
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
     deleteDialogOpen: false, deleteSelection: {}, deletingCourses: false,
     trashList: [], trashSha: null, trashedIds: {}, trashBusy: false,
+    // Floating outline/nav panel (context-aware; resizable, collapsible, draggable)
+    fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
+    _fpPptLines: {},
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -393,6 +396,8 @@ document.addEventListener("alpine:init", () => {
       else if (view === "lectures" && params.courseId) {
         this.currentCourse = this.courses.find(x => x.course_id === params.courseId) || { course_id: params.courseId, title: "...", teacher: "" };
         this.lectures = ICS.db.getLectures(params.courseId);
+        try { this._fpPptLines = ICS.db.getFirstPptLines(params.courseId) || {}; }
+        catch (e) { this._fpPptLines = {}; }
       }
       else if (view === "detail" && params.subId) {
         this.currentLecture = ICS.db.getLecture(params.subId);
@@ -1194,6 +1199,144 @@ document.addEventListener("alpine:init", () => {
       } finally {
         this.trashBusy = false;
       }
+    },
+
+    // ── Floating outline / nav panel ───────────────────────────────────
+    _FP_KEY: "ics_floatpanel_v1",
+    fpLoad() {
+      try {
+        var saved = JSON.parse(localStorage.getItem(this._FP_KEY) || "null");
+        if (saved && typeof saved === "object") this.fp = Object.assign(this.fp, saved);
+      } catch (e) { /* keep defaults */ }
+      // First run: dock bottom-left-ish but out of the way; clamp to viewport.
+      if (typeof this.fp.x !== "number") this.fp.x = 20;
+      if (typeof this.fp.y !== "number") this.fp.y = 120;
+      this._fpClamp();
+    },
+    fpSave() {
+      try { localStorage.setItem(this._FP_KEY, JSON.stringify(this.fp)); } catch (e) {}
+    },
+    _fpClamp() {
+      var vw = window.innerWidth, vh = window.innerHeight;
+      this.fp.w = Math.min(Math.max(220, this.fp.w), Math.max(220, vw - 20));
+      this.fp.h = Math.min(Math.max(160, this.fp.h), Math.max(160, vh - 20));
+      this.fp.x = Math.min(Math.max(0, this.fp.x), Math.max(0, vw - 60));
+      this.fp.y = Math.min(Math.max(0, this.fp.y), Math.max(0, vh - 48));
+    },
+    fpStyle() {
+      var s = "left:" + Math.round(this.fp.x) + "px;top:" + Math.round(this.fp.y) + "px;"
+            + "width:" + Math.round(this.fp.w) + "px;";
+      if (!this.fp.collapsed) s += "height:" + Math.round(this.fp.h) + "px;";
+      return s;
+    },
+    get fpVisible() {
+      return this.fp.open && ["courses", "lectures", "detail"].indexOf(this.view) !== -1;
+    },
+    fpToggleCollapse() { this.fp.collapsed = !this.fp.collapsed; this.fpSave(); },
+    fpContextLabel() {
+      if (this.view === "courses") return "我的课程";
+      if (this.view === "lectures") return (this.currentCourse && this.currentCourse.title) ? this.currentCourse.title : "课程目录";
+      if (this.view === "detail") return "本节目录";
+      return "目录";
+    },
+    fpDragStart(e) {
+      if (e.button != null && e.button !== 0) return;
+      e.preventDefault();
+      var self = this, sx = e.clientX, sy = e.clientY, ox = this.fp.x, oy = this.fp.y;
+      function mv(ev) { self.fp.x = ox + (ev.clientX - sx); self.fp.y = oy + (ev.clientY - sy); }
+      function up() {
+        document.removeEventListener("mousemove", mv);
+        document.removeEventListener("mouseup", up);
+        self._fpClamp(); self.fpSave();
+      }
+      document.addEventListener("mousemove", mv);
+      document.addEventListener("mouseup", up);
+    },
+    fpResizeStart(e) {
+      e.preventDefault(); e.stopPropagation();
+      var self = this, sx = e.clientX, sy = e.clientY, ow = this.fp.w, oh = this.fp.h;
+      function mv(ev) {
+        self.fp.w = Math.max(220, ow + (ev.clientX - sx));
+        self.fp.h = Math.max(160, oh + (ev.clientY - sy));
+      }
+      function up() {
+        document.removeEventListener("mousemove", mv);
+        document.removeEventListener("mouseup", up);
+        self._fpClamp(); self.fpSave();
+      }
+      document.addEventListener("mousemove", mv);
+      document.addEventListener("mouseup", up);
+    },
+    // courses mode: courses that actually have generated summaries
+    get fpSavedCourses() {
+      return (this.visibleCourses || []).filter(function (c) { return (c.summary_count || 0) > 0; });
+    },
+    // lectures mode: per-lecture derived topic title (3-layer heuristic)
+    get fpLectureTopics() {
+      var self = this;
+      return (this.lectures || []).map(function (lec) {
+        return { sub_id: lec.sub_id, state: lec.state, topic: self._lectureTopic(lec), sub_title: lec.sub_title };
+      });
+    },
+    _lectureTopic(lec) {
+      // 1) first clean line of the earliest PPT OCR page
+      var t = this._cleanTopicLine((this._fpPptLines || {})[lec.sub_id]);
+      if (t) return t;
+      // 2) first non-reminder ### heading of the summary
+      t = this._firstSummaryHeading(lec.summary);
+      if (t) return t;
+      // 3) fall back to the date/period
+      return lec.sub_title || ("课次 " + lec.sub_id);
+    },
+    _cleanTopicLine(text) {
+      if (!text) return "";
+      var lines = String(text).split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i].replace(/^[\s\-*•·.、。_=|>#]+/, "").trim();
+        if (ln.length < 2) continue;
+        if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(ln)) continue;  // a date line
+        if (/^(第\s*\d+\s*[-–]?\s*\d*\s*节|page\s*\d+|\d+\s*\/\s*\d+)$/i.test(ln)) continue;
+        return ln.length > 42 ? ln.slice(0, 42) + "…" : ln;
+      }
+      return "";
+    },
+    _firstSummaryHeading(summary) {
+      if (!summary) return "";
+      var lines = String(summary).split(/\r?\n/);
+      for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(/^\s*#{3,5}\s+(.+?)\s*#*\s*$/);
+        if (!m) continue;
+        var h = m[1].trim().replace(/^[【\[]\s*|\s*[】\]]$/g, "");
+        if (/课程事项提醒|Course Reminders/.test(h)) continue;
+        return h.length > 42 ? h.slice(0, 42) + "…" : h;
+      }
+      return "";
+    },
+    // detail mode: heading outline (TOC) parsed from the summary markdown
+    get fpOutline() {
+      var s = this.currentLecture && this.currentLecture.summary;
+      if (!s) return [];
+      var out = [], lines = String(s).split(/\r?\n/), idx = 0;
+      for (var i = 0; i < lines.length; i++) {
+        var m = lines[i].match(/^\s*(#{3,5})\s+(.+?)\s*#*\s*$/);
+        if (!m) continue;
+        out.push({
+          level: m[1].length,                     // 3,4,5
+          text: m[2].trim().replace(/^[【\[]\s*|\s*[】\]]$/g, ""),
+          idx: idx++,
+        });
+      }
+      return out;
+    },
+    fpScrollToHeading(idx) {
+      var self = this;
+      this.detailView = "summary";
+      this.$nextTick(function () {
+        var root = self.$refs && self.$refs.summaryBody;
+        if (!root) return;
+        var els = root.querySelectorAll("h3, h4, h5");
+        if (els[idx]) els[idx].scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     },
 
     _searchTimeout: null,

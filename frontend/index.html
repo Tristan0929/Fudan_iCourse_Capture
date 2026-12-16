@@ -438,6 +438,7 @@
         <!-- Summary -->
         <div x-show="detailView === 'summary'"
              class="prose"
+             x-ref="summaryBody"
              x-html="renderMd(currentLecture.summary || '')"
              x-effect="detailView === 'summary' && currentLecture && $nextTick(() => activateKaTeX($el))">
         </div>
@@ -1343,6 +1344,88 @@
       </button>
 
     </div>
+  </div>
+</div>
+
+<!-- ── FLOATING OUTLINE / NAV PANEL (desktop) ── -->
+<div x-show="fpVisible" x-init="fpLoad()" x-cloak
+     class="hidden md:flex flex-col fixed z-40 bg-white/95 backdrop-blur border border-gray-200 rounded-xl shadow-xl overflow-hidden"
+     :style="fpStyle()">
+  <!-- Header = drag handle -->
+  <div class="flex items-center gap-2 px-3 py-2 bg-gray-50 border-b border-gray-100 cursor-move select-none flex-shrink-0"
+       @mousedown="fpDragStart($event)">
+    <svg class="w-3.5 h-3.5 text-gray-300 flex-shrink-0" viewBox="0 0 10 16" fill="currentColor">
+      <circle cx="2" cy="2" r="1.3"/><circle cx="8" cy="2" r="1.3"/>
+      <circle cx="2" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/>
+      <circle cx="2" cy="14" r="1.3"/><circle cx="8" cy="14" r="1.3"/>
+    </svg>
+    <span class="text-xs font-semibold text-gray-700 truncate flex-1" x-text="fpContextLabel()"></span>
+    <button @click.stop="fpToggleCollapse()" @mousedown.stop
+            class="text-gray-400 hover:text-gray-700 flex-shrink-0"
+            :title="fp.collapsed ? '展开' : '收起'">
+      <svg x-show="!fp.collapsed" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+      <svg x-show="fp.collapsed" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+    </button>
+  </div>
+
+  <!-- Body -->
+  <div x-show="!fp.collapsed" class="flex-1 overflow-auto p-2 text-sm">
+    <!-- courses mode: courses that actually have summaries -->
+    <template x-if="view === 'courses'">
+      <div class="space-y-0.5">
+        <p x-show="fpSavedCourses.length === 0" class="text-xs text-gray-400 px-2 py-3">暂无已生成摘要的课程。</p>
+        <template x-for="c in fpSavedCourses" :key="c.course_id">
+          <button @click="openCourse(c.course_id)"
+                  class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-blue-50 transition-colors">
+            <span class="block text-gray-700 leading-snug truncate" x-text="c.title"></span>
+            <span class="text-[10px] text-gray-400" x-text="c.summary_count + ' 篇摘要'"></span>
+          </button>
+        </template>
+      </div>
+    </template>
+
+    <!-- lectures mode: per-lecture derived topic -->
+    <template x-if="view === 'lectures'">
+      <div class="space-y-0.5">
+        <p x-show="fpLectureTopics.length === 0" class="text-xs text-gray-400 px-2 py-3">暂无课次。</p>
+        <template x-for="(t, i) in fpLectureTopics" :key="t.sub_id">
+          <button @click="openLecture(t.sub_id)"
+                  class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-blue-50 flex items-start gap-2 transition-colors">
+            <span class="text-[10px] text-gray-300 font-mono mt-0.5 flex-shrink-0 w-4 text-right" x-text="i + 1"></span>
+            <span class="min-w-0">
+              <span class="block text-gray-700 leading-snug"
+                    :class="{ 'text-gray-400': t.state !== 'ready' }" x-text="t.topic"></span>
+              <span class="text-[10px] text-gray-400" x-text="t.sub_title"></span>
+            </span>
+          </button>
+        </template>
+      </div>
+    </template>
+
+    <!-- detail mode: heading outline (TOC) from the summary markdown -->
+    <template x-if="view === 'detail'">
+      <div class="space-y-0.5">
+        <p x-show="fpOutline.length === 0" class="text-xs text-gray-400 px-2 py-3">本节暂无可用目录。</p>
+        <template x-for="h in fpOutline" :key="h.idx">
+          <button @click="fpScrollToHeading(h.idx)"
+                  class="w-full text-left py-1 pr-2 rounded hover:bg-blue-50 leading-snug transition-colors"
+                  :class="h.level === 3 ? 'font-medium text-gray-800 text-sm' : 'text-gray-500 text-xs'"
+                  :style="'padding-left:' + ((h.level - 3) * 12 + 8) + 'px'"
+                  x-text="h.text"></button>
+        </template>
+      </div>
+    </template>
+  </div>
+
+  <!-- Resize handle (bottom-right) -->
+  <div x-show="!fp.collapsed" @mousedown="fpResizeStart($event)"
+       class="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize text-gray-400 hover:text-gray-600"
+       title="拖动调整大小">
+    <svg viewBox="0 0 10 10" class="w-full h-full" fill="none" stroke="currentColor" stroke-width="1.2">
+      <path d="M9 2 L2 9 M9 6 L6 9" stroke-linecap="round"/>
+    </svg>
   </div>
 </div>
 

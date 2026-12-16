@@ -448,14 +448,19 @@ def run():
             "[Re-summary mode] DB-only: no iCourse login, no crawling, no downloads."
         )
         all_lectures: list = []
+        skipped = 0
         for course_id in config.COURSE_IDS:
             lecs = db.get_transcribed_lectures(course_id)
             title = lecs[0]["course_title"] if lecs else course_id
             for lec in lecs:
+                if str(lec["sub_id"]) in config.EXCLUDE_SUB_IDS:
+                    skipped += 1
+                    continue
                 all_lectures.append((course_id, title, lec))
         reporter.info(
             f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
-            f"across {len(config.COURSE_IDS)} course(s)."
+            f"across {len(config.COURSE_IDS)} course(s)"
+            + (f"; skipping {skipped} excluded sub_id(s)." if skipped else ".")
         )
         scheduler = Scheduler(reporter=reporter)
         try:

@@ -262,6 +262,12 @@ COURSE_SUBS = _parse_course_subs(os.environ.get("COURSE_SUBS", ""))
 # 用于一次性把旧的过度精简（1:7/1:8）的摘要刷新成更详细的版本。
 RESUMMARIZE = os.environ.get("RESUMMARIZE", "").strip().lower() in ("1", "true", "yes")
 
+# 重做摘要时要【跳过】的 sub_id（逗号分隔）。用于保留个别手工/其他模型生成、
+# 不想被覆盖的优质摘要，例如某节已用 Gemini 精修过、希望原样保留。
+EXCLUDE_SUB_IDS = {
+    s.strip() for s in os.environ.get("EXCLUDE_SUB_IDS", "").split(",") if s.strip()
+}
+
 # COURSE_SUBS 里列出的课程自动并入 COURSE_IDS（去重、保序），
 # 这样既有的 COURSE_IDS 处理流程无需改动即可一并处理它们。
 for _cid in COURSE_SUBS:

@@ -288,6 +288,10 @@ document.addEventListener("alpine:init", () => {
     fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
     titleMap: {}, titleBusy: {}, titleSha: null,   // AI lecture titles (sub_id -> {title,...})
     _fpBodyScroll: 0,   // remembered outline-panel scroll (restored on return)
+    // Client-side on-demand re-summary (flash) — never overwrites the original;
+    // the detail view can toggle between 原版 and the regenerated version.
+    resummary: { level: "brief", busy: false, show: false },
+    _resummaryCache: {},   // sub_id -> { text, model, level, at }
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -437,6 +441,9 @@ document.addEventListener("alpine:init", () => {
           }
         }
         this.detailView = params.detailView ?? "summary";
+        // Load any saved re-summary for this lecture; default to the original.
+        this.resummary.show = false;
+        if (this.currentLecture) this.loadResummary(String(this.currentLecture.sub_id));
       }
       this.view = view;
       if (view !== "lectures") this.exportDialogOpen = false;
@@ -1470,11 +1477,15 @@ document.addEventListener("alpine:init", () => {
       if (c.provider !== "custom" && !c.apiKey) return null;   // need a key
       return c;
     },
-    async _llmComplete(config, prompt, maxTokens) {
+    // Direct browser chat call (system + user) to the 课程问答 model.
+    async _llmChat(config, system, user, maxTokens) {
       var base = String(config.url || "").trim().replace(/\/+$/, "");
       var url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
       var limitKey = config.provider === "openai" ? "max_completion_tokens" : "max_tokens";
-      var body = { model: config.model, messages: [{ role: "user", content: prompt }], stream: false };
+      var messages = [];
+      if (system) messages.push({ role: "system", content: system });
+      messages.push({ role: "user", content: user });
+      var body = { model: config.model, messages: messages, stream: false };
       body[limitKey] = maxTokens || 200;
       if (config.provider === "deepseek") body.thinking = { type: "disabled" };  // avoid empty content
       var res = await fetch(url, {
@@ -1490,6 +1501,104 @@ document.addEventListener("alpine:init", () => {
       var data = await res.json();
       var msg = data && data.choices && data.choices[0] && data.choices[0].message;
       return (msg && msg.content ? String(msg.content) : "").trim();
+    },
+    _llmComplete(config, prompt, maxTokens) {
+      return this._llmChat(config, null, prompt, maxTokens);
+    },
+
+    // ── On-demand re-summary (client-side flash) ──────────────────────
+    // The main summary (data branch) is 1:4 by default.  This lets the
+    // reader regenerate a SHORTER (or longer) version on demand without
+    // touching the original — toggled in the detail view.
+    _RESUMMARY_BASE:
+      "你是专业的课程助教，请根据下面的课程录音文本（可能附带 PPT 文字）整理学习笔记。\n" +
+      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。\n" +
+      "- 数学公式用规范 LaTeX（行内 $...$，行间 $$...$$），公式内不要出现中文。\n" +
+      "- 去除口语冗余和识别错误，语言通顺；忠于原文，禁止编造录音中未提及的内容。\n" +
+      "- 若提到作业/考试/签到/组队等事项，用 ### 【课程事项提醒】放在开头。\n" +
+      "直接开始，不要任何客套话，也不要输出课程名大标题。\n",
+    _RESUMMARY_LEVELS: {
+      brief:    { label: "简略（约1:8）", ratio: 8,
+                  extra: "本次要更简洁：只保留核心结论、主干框架与关键要点，略去展开细节，目标长度约为录音稿的 1/8。" },
+      detailed: { label: "更详细（约1:2.5）", ratio: 2.5,
+                  extra: "本次要尽量详尽、身临其境：完整保留老师举的例子与类比、推导的每一步、师生问答与论证来龙去脉，目标长度约为录音稿的 1/2.5。" },
+    },
+    _resummaryKey(subId) { return "ics_resummary_" + subId; },
+    loadResummary(subId) {
+      if (!subId) return;
+      if (this._resummaryCache[subId]) return;
+      try {
+        var raw = localStorage.getItem(this._resummaryKey(subId));
+        if (raw) this._resummaryCache[subId] = JSON.parse(raw);
+      } catch (e) { /* ignore */ }
+    },
+    hasResummary(subId) {
+      var r = this._resummaryCache[subId];
+      return !!(r && r.text);
+    },
+    resummaryText(subId) {
+      var r = this._resummaryCache[subId];
+      return (r && r.text) || "";
+    },
+    resummaryMeta(subId) {
+      var r = this._resummaryCache[subId];
+      if (!r) return "";
+      var lv = (this._RESUMMARY_LEVELS[r.level] || {}).label || r.level || "";
+      return lv + " · " + (r.model || "");
+    },
+    // The text the detail view should render: regenerated when toggled on.
+    detailSummaryText() {
+      var lec = this.currentLecture;
+      if (!lec) return "";
+      if (this.resummary.show && this.hasResummary(lec.sub_id))
+        return this.resummaryText(lec.sub_id);
+      return lec.summary || "";
+    },
+    async doResummary() {
+      var lec = this.currentLecture;
+      if (!lec) return;
+      var subId = String(lec.sub_id);
+      var config = this._agentLLMConfig();
+      if (!config) {
+        this._toast("请先在『课程问答』里配置模型并勾选「记住 API key」", "error");
+        return;
+      }
+      var transcript = lec.transcript || "";
+      if (!transcript.trim()) { this._toast("本节没有逐字稿，无法重新整理", "error"); return; }
+      var lv = this._RESUMMARY_LEVELS[this.resummary.level];
+      if (!lv) return;
+      this.resummary.busy = true;
+      try {
+        // Include PPT OCR text (same sources the backend uses).
+        var pptText = "";
+        try {
+          var pages = ICS.db.getPptPages(subId) || [];
+          pptText = pages.map(function (p) { return p.text; }).filter(Boolean).join("\n");
+        } catch (e) { /* no ppt */ }
+        var system = this._RESUMMARY_BASE + lv.extra;
+        var target = Math.round(transcript.length / lv.ratio);
+        var user = "课程《" + (lec.course_title || "") + "》的录音文本（目标约 " + target + " 字）：\n\n"
+          + transcript
+          + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
+        var out = await this._llmChat(config, system, user, 32768);
+        if (!out || !out.trim()) throw new Error("模型返回空内容");
+        var entry = { text: out, model: (config.provider || "") + ":" + (config.model || ""),
+                      level: this.resummary.level, at: new Date().toISOString() };
+        this._resummaryCache = Object.assign({}, this._resummaryCache);
+        this._resummaryCache[subId] = entry;
+        try { localStorage.setItem(this._resummaryKey(subId), JSON.stringify(entry)); }
+        catch (e) { this._toast("已生成，但本地保存失败（可能空间不足）", "error"); }
+        this.resummary.show = true;   // switch to the new version (original kept)
+        this._toast("已生成「" + lv.label + "」，可在上方切换原版/新版", "success");
+        this.$nextTick(function () {
+          var el = this.$refs && this.$refs.summaryBody;
+          if (el) this.activateKaTeX(el);
+        }.bind(this));
+      } catch (e) {
+        this._toast(e?.message || "重新整理失败", "error");
+      } finally {
+        this.resummary.busy = false;
+      }
     },
     _TITLE_PROMPT:
       "下面是一节课的学习笔记。请用一句话概括这节课的主题，作为目录标题。\n" +

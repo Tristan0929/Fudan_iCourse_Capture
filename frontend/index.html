@@ -435,12 +435,44 @@
           </button>
         </nav>
 
-        <!-- Summary -->
+        <!-- Re-summary control (client-side flash; never overwrites the original) -->
+        <div x-show="detailView === 'summary' && currentLecture.transcript"
+             class="mb-4 flex flex-wrap items-center gap-2 text-sm">
+          <template x-if="hasResummary(currentLecture.sub_id)">
+            <div class="inline-flex rounded-lg border border-gray-200 overflow-hidden">
+              <button @click="resummary.show = false" type="button"
+                      :class="!resummary.show ? 'bg-amber-100 text-amber-700 font-medium' : 'bg-white text-gray-500'"
+                      class="px-3 py-1">原版</button>
+              <button @click="resummary.show = true" type="button"
+                      :class="resummary.show ? 'bg-amber-100 text-amber-700 font-medium' : 'bg-white text-gray-500'"
+                      class="px-3 py-1">新版</button>
+            </div>
+          </template>
+          <span x-show="hasResummary(currentLecture.sub_id) && resummary.show"
+                class="text-xs text-gray-400" x-text="resummaryMeta(currentLecture.sub_id)"></span>
+          <span class="flex-1"></span>
+          <select x-model="resummary.level"
+                  class="rounded-lg border border-gray-200 px-2 py-1 text-xs bg-white">
+            <template x-for="(v, k) in _RESUMMARY_LEVELS" :key="k">
+              <option :value="k" x-text="v.label"></option>
+            </template>
+          </select>
+          <button @click="doResummary()" :disabled="resummary.busy" type="button"
+                  class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
+            <svg x-show="resummary.busy" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"/>
+              <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+            <span x-text="resummary.busy ? '整理中…' : '重新整理'"></span>
+          </button>
+        </div>
+
+        <!-- Summary (原版 or toggled 新版) -->
         <div x-show="detailView === 'summary'"
              class="prose"
              x-ref="summaryBody"
-             x-html="renderMd(currentLecture.summary || '')"
-             x-effect="detailView === 'summary' && currentLecture && $nextTick(() => activateKaTeX($el))">
+             x-html="renderMd(detailSummaryText())"
+             x-effect="detailView === 'summary' && currentLecture && (resummary.show, true) && $nextTick(() => activateKaTeX($el))">
         </div>
 
         <!-- Transcript -->

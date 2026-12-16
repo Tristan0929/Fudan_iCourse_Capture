@@ -19,6 +19,10 @@ on:
         description: "Course id — generate for all its summarized lectures (used when sub_ids empty)"
         required: false
         default: ""
+      summary:
+        description: "Fast path: summary text for a single lecture (skips DB decrypt). Requires exactly one sub_id."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -46,6 +50,8 @@ jobs:
         run: pip install --quiet pycryptodome openai
 
       - name: Fetch and decrypt database
+        # Only needed when no summary was passed in (course/batch mode).
+        if: ${{ inputs.summary == '' }}
         env:
           STUID: ${{ secrets.STUID }}
           UISPSW: ${{ secrets.UISPSW }}
@@ -88,12 +94,23 @@ jobs:
           CUSTOM_PROVIDER_2_BASE_URL: ${{ secrets.CUSTOM_PROVIDER_2_BASE_URL }}
           SUB_IDS: ${{ inputs.sub_ids }}
           COURSE_ID: ${{ inputs.course_id }}
+          SUMMARY: ${{ inputs.summary }}
         run: |
-          python -u scripts/gen_title.py \
-            --db data/icourse.db \
-            --titles titles.json \
-            --sub-ids "$SUB_IDS" \
-            --course-id "$COURSE_ID"
+          if [ -n "$SUMMARY" ]; then
+            # Fast path: write the passed-in summary to a file (avoids shell
+            # escaping issues with newlines/quotes) and skip the DB entirely.
+            python3 -c "import os,sys; open('summary.txt','w',encoding='utf-8').write(os.environ['SUMMARY'])"
+            python -u scripts/gen_title.py \
+              --titles titles.json \
+              --sub-ids "$SUB_IDS" \
+              --summary-file summary.txt
+          else
+            python -u scripts/gen_title.py \
+              --db data/icourse.db \
+              --titles titles.json \
+              --sub-ids "$SUB_IDS" \
+              --course-id "$COURSE_ID"
+          fi
 
       - name: Push titles.json to meta branch
         env:

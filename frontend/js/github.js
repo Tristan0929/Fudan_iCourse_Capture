@@ -189,6 +189,33 @@ async function _putRepoSecret(owner, repo, token, secretName,
   throw new Error(`GitHub API error ${res.status}: ${body}`);
 }
 
+async function _listSecretNames(owner, repo, token) {
+  // Returns a Set of the repo's Actions secret NAMES (values are never
+  // readable).  Lets the frontend tell "configured" from "not configured"
+  // instantly — no cloud action needed.  Needs PAT Secrets: Read.
+  const names = new Set();
+  let page = 1;
+  while (page <= 5) {
+    const res = await fetch(
+      `${_GH_API}/repos/${owner}/${repo}/actions/secrets?per_page=100&page=${page}`,
+      { headers: _ghHeaders(token) },
+    );
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(
+        "无法读取 Secrets 列表。请确认 PAT 已开启 Secrets: Read 权限。" +
+        `服务端返回：${res.status}`
+      );
+    }
+    if (!res.ok) throw new Error(`GitHub API error ${res.status}`);
+    const data = await res.json();
+    const arr = (data && data.secrets) || [];
+    arr.forEach((s) => names.add(s.name));
+    if (arr.length < 100) break;
+    page++;
+  }
+  return names;
+}
+
 async function _getCourseIdsSecretInfo(owner, repo, token) {
   const res = await fetch(
     `${_GH_API}/repos/${owner}/${repo}/actions/secrets/COURSE_IDS`,
@@ -515,7 +542,7 @@ async function _getTitles(owner, repo, token) {
   return map;
 }
 
-async function _triggerGenerateTitleWorkflow(owner, repo, ref, token, subIds, courseId) {
+async function _triggerGenerateTitleWorkflow(owner, repo, ref, token, subIds, courseId, summary) {
   const url = `${_GH_API}/repos/${owner}/${repo}/actions/workflows/generate_title.yml/dispatches`;
   const inputs = {};
   if (subIds && subIds.length) {
@@ -523,6 +550,10 @@ async function _triggerGenerateTitleWorkflow(owner, repo, ref, token, subIds, co
       .map(String).map((s) => s.trim()).filter(Boolean).join(",");
   }
   if (courseId) inputs.course_id = String(courseId);
+  // Fast path: pass the summary the frontend already has, so the workflow
+  // skips decrypting the whole DB (and needs no STUID/UISPSW).  Capped well
+  // under GitHub's per-input limit; the opening is enough for a title.
+  if (summary) inputs.summary = String(summary).slice(0, 6000);
   if (!inputs.sub_ids && !inputs.course_id) throw new Error("没有要生成标题的课次");
   const res = await fetch(url, {
     method: "POST",
@@ -563,4 +594,5 @@ window.ICS.github = {
   putTrash: _putTrash,
   getTitles: _getTitles,
   triggerGenerateTitleWorkflow: _triggerGenerateTitleWorkflow,
+  listSecretNames: _listSecretNames,
 };

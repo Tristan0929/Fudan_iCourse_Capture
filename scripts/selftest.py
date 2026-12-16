@@ -175,7 +175,14 @@ def main() -> None:
     if llm_ok is not None:
         print(f"  LLM  : {'通过' if llm_ok else '失败'}")
     if args.only in (None, "email"):
-        print(f"  邮箱 : {'未配置（跳过）' if email_res is None else ('通过' if email_res else '失败')}")
+        print(f"  邮箱 : {'未配置' if email_res is None else ('通过' if email_res else '失败')}")
+
+    # Explicitly asked to test email but nothing is configured → that is NOT
+    # a pass.  (Previously this slipped through as "全部通过 ✅".)  In "both"
+    # mode email stays optional, so an unconfigured email there is tolerated.
+    if args.only == "email" and email_res is None:
+        print("\n结果：邮箱未配置 ❌（请先设置 SMTP_EMAIL / SMTP_PASSWORD / RECEIVER_EMAIL）")
+        sys.exit(2)
 
     failed = (llm_ok is False) or (email_res is False)
     if failed:

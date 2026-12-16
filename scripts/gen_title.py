@@ -84,26 +84,55 @@ def _gen_one(providers, clients, summary: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", required=True, help="path to decrypted sqlite DB")
+    ap.add_argument("--db", default="", help="path to decrypted sqlite DB (DB mode)")
     ap.add_argument("--titles", required=True, help="titles.json to read + merge into")
     ap.add_argument("--sub-ids", default="", help="comma-separated lecture sub_ids")
     ap.add_argument("--course-id", default="", help="course id (used when --sub-ids empty)")
+    ap.add_argument("--summary-file", default="",
+                    help="fast path: read the summary from this file instead of the DB "
+                         "(single lecture; requires exactly one --sub-ids)")
     args = ap.parse_args()
 
-    conn = sqlite3.connect(args.db)
-    conn.row_factory = sqlite3.Row
+    # ── Build the (sub_id -> summary) work list ───────────────────────────
+    # Fast path: the frontend handed us the summary it already had, so no DB
+    # decrypt is needed.  Else: read summaries from the decrypted DB.
+    work = []  # list of (sub_id, summary)
+    if args.summary_file:
+        sub_ids = [s.strip() for s in args.sub_ids.split(",") if s.strip()]
+        if len(sub_ids) != 1:
+            print("::error::--summary-file requires exactly one --sub-ids.", file=sys.stderr)
+            return 1
+        with open(args.summary_file, encoding="utf-8") as f:
+            summary = f.read()
+        if not summary.strip():
+            print(f"skip {sub_ids[0]}: empty summary"); return 0
+        work.append((sub_ids[0], summary))
+    else:
+        if not args.db:
+            print("::error::--db is required when --summary-file is not given.", file=sys.stderr)
+            return 1
+        conn = sqlite3.connect(args.db)
+        conn.row_factory = sqlite3.Row
+        sub_ids = [s.strip() for s in args.sub_ids.split(",") if s.strip()]
+        if not sub_ids and args.course_id:
+            rows = conn.execute(
+                "SELECT sub_id FROM lectures WHERE course_id = ? "
+                "AND summary IS NOT NULL AND summary != ''",
+                (args.course_id,),
+            ).fetchall()
+            sub_ids = [str(r["sub_id"]) for r in rows]
+        if not sub_ids:
+            print("No sub_ids to process.")
+            return 0
+        for sid in sub_ids:
+            row = conn.execute("SELECT summary FROM lectures WHERE sub_id = ?", (sid,)).fetchone()
+            if not row or not row["summary"]:
+                print(f"skip {sid}: no summary")
+                continue
+            work.append((str(sid), row["summary"]))
 
-    sub_ids = [s.strip() for s in args.sub_ids.split(",") if s.strip()]
-    if not sub_ids and args.course_id:
-        rows = conn.execute(
-            "SELECT sub_id FROM lectures WHERE course_id = ? "
-            "AND summary IS NOT NULL AND summary != ''",
-            (args.course_id,),
-        ).fetchall()
-        sub_ids = [str(r["sub_id"]) for r in rows]
-
-    if not sub_ids:
-        print("No sub_ids to process.")
+    if not work:
+        print("Nothing to generate.")
         return 0
 
     try:
@@ -121,12 +150,8 @@ def main() -> int:
     clients = {p["name"]: OpenAI(api_key=p["api_key"], base_url=p["base_url"]) for p in providers}
 
     done = 0
-    for sid in sub_ids:
-        row = conn.execute("SELECT summary FROM lectures WHERE sub_id = ?", (sid,)).fetchone()
-        if not row or not row["summary"]:
-            print(f"skip {sid}: no summary")
-            continue
-        title, model = _gen_one(providers, clients, row["summary"])
+    for sid, summary in work:
+        title, model = _gen_one(providers, clients, summary)
         if title:
             titles[str(sid)] = {"title": title, "model": model, "generated_at": _now_iso()}
             done += 1
@@ -138,10 +163,10 @@ def main() -> int:
         json.dump(titles, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
-    print(f"Generated {done}/{len(sub_ids)} title(s).")
+    print(f"Generated {done}/{len(work)} title(s).")
     # Exit non-zero only if we were asked to do work and produced nothing,
     # so the frontend can surface a clear failure.
-    return 0 if done or not sub_ids else 1
+    return 0 if done else 1
 
 
 if __name__ == "__main__":

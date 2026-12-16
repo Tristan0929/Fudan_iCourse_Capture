@@ -755,6 +755,29 @@ document.addEventListener("alpine:init", () => {
     },
 
     // ── Config self-test: run LLM / email check in the cloud and report ──
+    // Secret NAMES the frontend can see (values stay write-only) — lets us
+    // detect "not configured" instantly, with no cloud action.
+    _LLM_KEY_SECRETS: ["DEEPSEEK_API_KEY", "GEMINI_API_KEY", "DASHSCOPE_API_KEY",
+                       "CUSTOM_PROVIDER_1_API_KEY", "CUSTOM_PROVIDER_2_API_KEY"],
+    _EMAIL_SECRETS: ["SMTP_EMAIL", "SMTP_PASSWORD", "RECEIVER_EMAIL"],
+    _secretNamesCache: null,
+    _secretNamesAt: 0,
+    async _loadSecretNames(force) {
+      var now = Date.now();
+      if (!force && this._secretNamesCache && (now - this._secretNamesAt) < 60000) {
+        return this._secretNamesCache;
+      }
+      var creds = _loadCreds();
+      var token = creds?.token || this.config?.token || "";
+      var owner = this.repoOwner || this.config?.owner || "";
+      var repo = this.repoName || this.config?.repo || "";
+      if (!token || !owner || !repo) throw new Error("未登录");
+      var names = await ICS.github.listSecretNames(owner, repo, token);
+      this._secretNamesCache = names;
+      this._secretNamesAt = now;
+      return names;
+    },
+
     testApi() { return this._runConfigTest("llm", "Api"); },
     testEmail() { return this._runConfigTest("email", "Email"); },
     async _runConfigTest(scope, key) {
@@ -771,9 +794,32 @@ document.addEventListener("alpine:init", () => {
       }
       this[busyK] = true;
       this[urlK] = "";
-      this[statusK] = "正在触发…";
+      this[statusK] = "正在检查配置…";
       try {
+        // Client-side pre-check: is it configured at all?  If not, say so
+        // instantly and do NOT spin up a cloud action.  If we can't read the
+        // secret list (PAT lacks Secrets:Read), fall through to the cloud.
+        var names = null;
+        try { names = await this._loadSecretNames(true); } catch (e) { names = null; }
+        if (names) {
+          if (scope === "email") {
+            var missing = this._EMAIL_SECRETS.filter(function (n) { return !names.has(n); });
+            if (missing.length) {
+              this[statusK] = "未配置邮箱 ✗：缺少 " + missing.join("、") + "。请先在仓库 Secrets 设置后再测。";
+              this._toast("未配置邮箱，未触发云端", "error");
+              return;
+            }
+          } else {
+            var hasKey = this._LLM_KEY_SECRETS.some(function (n) { return names.has(n); });
+            if (!hasKey) {
+              this[statusK] = "未配置 API ✗：未找到任何模型 key（DEEPSEEK / GEMINI / DASHSCOPE / CUSTOM…）。";
+              this._toast("未配置 API，未触发云端", "error");
+              return;
+            }
+          }
+        }
         var since = Date.now() - 10000; // tolerate minor clock skew
+        this[statusK] = "正在触发…";
         await ICS.github.triggerTestConfigWorkflow(owner, repo, branch, token, scope);
         this[statusK] = "已触发，等待云端运行…（约 1–2 分钟）";
         var run = null;
@@ -1375,9 +1421,23 @@ document.addEventListener("alpine:init", () => {
       if (!token || !owner || !repo) { this._toast("请先完成连接登录", "error"); return; }
       this.titleBusy[subId] = true;
       try {
+        // Pre-check: any model key configured at all? If not, skip the cloud.
+        try {
+          var names = await this._loadSecretNames(false);
+          if (names && !this._LLM_KEY_SECRETS.some(function (n) { return names.has(n); })) {
+            this._toast("未配置 API，无法生成（请先在仓库 Secrets 设置模型 key）", "error");
+            return;
+          }
+        } catch (e) { /* can't list secrets — proceed to cloud anyway */ }
+        // Fast path: hand the workflow the summary we already have in memory,
+        // so it skips decrypting the whole DB (and needs no STUID/password).
+        var lec = (this.lectures || []).find(function (l) { return String(l.sub_id) === subId; });
+        var summary = (lec && lec.summary)
+          || (this.currentLecture && String(this.currentLecture.sub_id) === subId ? this.currentLecture.summary : "")
+          || "";
         var since = Date.now() - 10000;
-        await ICS.github.triggerGenerateTitleWorkflow(owner, repo, branch, token, [subId], "");
-        this._toast("已触发 AI 生成，等待云端运行…（约 1–2 分钟）", "success");
+        await ICS.github.triggerGenerateTitleWorkflow(owner, repo, branch, token, [subId], "", summary);
+        this._toast("已触发 AI 生成，等待云端运行…（约 1 分钟）", "success");
         var run = null;
         for (var i = 0; i < 80; i++) {            // poll up to ~4 min
           await new Promise(function (r) { setTimeout(r, 3000); });

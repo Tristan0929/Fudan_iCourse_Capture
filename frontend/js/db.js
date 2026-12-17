@@ -197,7 +197,8 @@ function _lectureOrderKey(subTitle) {
 function _getLectures(courseId) {
   const rows = _queryAll(`
     SELECT sub_id, sub_title, date, summary, processed_at,
-           error_stage, error_msg, summary_model, summarized_at, summary_history, transcript,
+           error_stage, error_msg, summary_model, summarized_at, summary_history,
+           transcript, transcript_source,
            (transcript IS NOT NULL AND transcript != '') AS has_transcript,
            EXISTS(SELECT 1 FROM ppt_pages p
                   WHERE p.sub_id = lectures.sub_id AND p.ocr_status = 'done'

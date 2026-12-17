@@ -66,6 +66,24 @@ class Database:
                         f"ALTER TABLE ppt_pages ADD COLUMN {col} {typedef}"
                     )
 
+            # One-time backfill of transcript_source for rows that predate the
+            # column.  Best-effort: recover 'official' / 'whisper' from the old
+            # summary_model suffix, otherwise call a non-empty transcript 'asr'.
+            # Rows whose official-subtitle suffix was already lost to an earlier
+            # re-summary fall back to 'asr' (unrecoverable); '' marks PPT-only.
+            self.conn.execute(
+                """
+                UPDATE lectures SET transcript_source = CASE
+                    WHEN summary_model LIKE '%官方字幕%' THEN 'official'
+                    WHEN summary_model LIKE '%Whisper%'  THEN 'whisper'
+                    WHEN transcript IS NOT NULL AND TRIM(transcript) != ''
+                        THEN 'asr'
+                    ELSE ''
+                END
+                WHERE transcript_source IS NULL
+                """
+            )
+
     def write_meta(self, key: str, value: str):
         """Persist a key-value pair (e.g. COURSE_IDS from CI secret)."""
         with self._lock, self.conn:
@@ -247,12 +265,24 @@ class Database:
             rows = self.conn.execute(query, tuple(params)).fetchall()
         return [dict(row) for row in rows]
 
-    def update_transcript(self, sub_id: str, transcript: str):
+    def update_transcript(self, sub_id: str, transcript: str,
+                          source: str | None = None):
+        """Store a transcript and, when known, how it was obtained.
+
+        ``source``: 'asr' | 'whisper' | 'official' | '' (PPT-only / none).
+        Passing None leaves the existing ``transcript_source`` untouched."""
         with self._lock, self.conn:
-            self.conn.execute(
-                "UPDATE lectures SET transcript = ? WHERE sub_id = ?",
-                (transcript, sub_id),
-            )
+            if source is None:
+                self.conn.execute(
+                    "UPDATE lectures SET transcript = ? WHERE sub_id = ?",
+                    (transcript, sub_id),
+                )
+            else:
+                self.conn.execute(
+                    "UPDATE lectures SET transcript = ?, transcript_source = ? "
+                    "WHERE sub_id = ?",
+                    (transcript, source, sub_id),
+                )
 
     def mark_processed(self, sub_id: str):
         with self._lock, self.conn:

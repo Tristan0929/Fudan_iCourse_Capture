@@ -1766,6 +1766,42 @@ document.addEventListener("alpine:init", () => {
       if (!total) return "zh";
       return (cjk / total) < 0.12 ? "en" : "zh";
     },
+    // What a lecture's summary was built from, as a stable source key:
+    //   'asr'  — video speech recognition (真·转录, incl. local Whisper)
+    //   'official' — platform official subtitles (stored in transcript too)
+    //   'ppt'  — PPT OCR only (no transcript / no subtitle)
+    //   ''     — nothing (no content)
+    // Priority 转录 > 官方字幕 > 课件OCR.  Prefers the persistent
+    // transcript_source column; falls back (for rows not yet backfilled by the
+    // backend) to the old summary_model "(官方字幕)" suffix, then to whether a
+    // transcript / PPT exists — mirroring the backend backfill.
+    _lecSource(lec) {
+      if (!lec) return "";
+      var src = String(lec.transcript_source || "").trim();
+      if (src === "official") return "official";
+      if (src === "asr" || src === "whisper") return "asr";
+      var hasTx = (lec.has_transcript != null)
+        ? !!lec.has_transcript
+        : !!(lec.transcript && String(lec.transcript).trim());
+      if (!src) {
+        if ((lec.summary_model || "").indexOf("官方字幕") >= 0) return "official";
+        if (hasTx) return "asr";
+      }
+      var hasPpt = (lec.has_ocr != null)
+        ? !!lec.has_ocr
+        : ((this.currentPptPages || []).length > 0);
+      if (!hasTx && hasPpt) return "ppt";
+      return hasTx ? "asr" : "";
+    },
+    // Badge {label, cls} for a source key; null when there's no source.
+    _sourceBadge(lec) {
+      var map = {
+        asr:      { label: "转录",     cls: "badge-asr" },
+        official: { label: "官方字幕", cls: "badge-official" },
+        ppt:      { label: "课件OCR",  cls: "badge-ppt" },
+      };
+      return map[this._lecSource(lec)] || null;
+    },
     // Format an ISO timestamp as Beijing time, regardless of the viewer's own
     // timezone. Backend times (datetime.now().isoformat() on GitHub Actions) are
     // UTC but written without a 'Z'; treat a timezone-less string as UTC so it

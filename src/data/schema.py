@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS lectures (
     error_msg TEXT, error_count INTEGER DEFAULT 0,
     error_stage TEXT, summary_model TEXT,
     summarized_at TEXT, summary_history TEXT,
+    transcript_source TEXT,
     FOREIGN KEY (course_id) REFERENCES courses(course_id)
 );
 CREATE TABLE IF NOT EXISTS ppt_pages (
@@ -85,6 +86,13 @@ LECTURES_MIGRATION_COLUMNS: list[tuple[str, str]] = [
     # {"text": str, "model": str, "at": iso}.  Empty/absent for lectures
     # summarized only once.
     ("summary_history", "TEXT"),
+    # How the stored ``transcript`` was obtained — 'asr' (video speech
+    # recognition), 'whisper' (local Whisper fallback), 'official' (platform
+    # subtitles, stored in the same ``transcript`` field), or '' / NULL when
+    # there is no transcript (the summary, if any, came from PPT OCR alone).
+    # Persistent so a re-summary can't lose the source the way the old
+    # ``summary_model`` "(官方字幕)" suffix did.
+    ("transcript_source", "TEXT"),
 ]
 
 # Columns added to ``ppt_pages`` after its initial shape shipped.

@@ -55,6 +55,10 @@
 .badge-waiting    { background: #f3f4f6; color: #6b7280; }
 .badge-skipped    { background: #f1f5f9; color: #94a3b8; }
 .badge-failed     { background: #ffebee; color: #c62828; }
+/* Summary-source badges (for ready lectures): 转录 / 官方字幕 / 课件OCR */
+.badge-asr        { background: #e8f5e9; color: #2e7d32; }
+.badge-official   { background: #e0f2f1; color: #00695c; }
+.badge-ppt        { background: #fff8e1; color: #b45309; }
 
 /* View transitions */
 .view-enter { animation: fadeIn 0.15s ease-out; }

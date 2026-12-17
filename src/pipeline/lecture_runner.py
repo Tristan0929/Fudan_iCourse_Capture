@@ -120,11 +120,13 @@ class LectureRunner:
             transcript = existing.get("transcript") or ""
             has_ppt = bool(self._db.get_done_ppt_pages(sub_id))
             if transcript.strip() or has_ppt:
-                # Reset source flags (the fast path skips _get_transcript,
-                # which is where they're normally cleared) so a prior
-                # lecture's state can't leak into this summary's model label.
-                self._used_official = False
-                self._used_whisper = False
+                # The fast path skips _get_transcript, where these flags are
+                # normally set.  Reconstruct them from the persisted source so
+                # the summary_model label stays consistent across re-summaries
+                # (and a prior lecture's state can't leak in).
+                src = (existing.get("transcript_source") or "").strip()
+                self._used_official = (src == "official")
+                self._used_whisper = (src == "whisper")
                 if transcript.strip():
                     self._reporter.info(
                         f"    [Re-summary] Reusing stored transcript "
@@ -526,7 +528,16 @@ class LectureRunner:
                 "have no lecturable content."
             )
 
-        self._db.update_transcript(sub_id, transcript)
+        # Record how this transcript was obtained so the frontend can label the
+        # source persistently.  An empty transcript here means ASR found nothing
+        # and official subtitles were unusable too — the summary (if any) will
+        # come from PPT OCR alone, so leave the source blank.
+        asr_src = (
+            "whisper" if self._used_whisper
+            else "asr" if (transcript and transcript.strip())
+            else ""
+        )
+        self._db.update_transcript(sub_id, transcript, source=asr_src)
         return transcript, segments
 
     # Filler tokens that carry no lecture content, used to decide whether an
@@ -567,7 +578,7 @@ class LectureRunner:
                 f"    [Fallback] Using relaxed official transcript "
                 f"({len(transcript)} chars, {len(segments)} segments)"
             )
-            self._db.update_transcript(sub_id, transcript)
+            self._db.update_transcript(sub_id, transcript, source="official")
             self._release_audio(sub_id)
             return transcript, segments
         except Exception as e:
@@ -598,7 +609,7 @@ class LectureRunner:
                 f"    Using official transcript "
                 f"({len(transcript)} chars, {len(segments)} segments)"
             )
-            self._db.update_transcript(sub_id, transcript)
+            self._db.update_transcript(sub_id, transcript, source="official")
             self._release_audio(sub_id)
             return transcript, segments
         except Exception as e:

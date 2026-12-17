@@ -29,7 +29,7 @@ on:
         default: ""
         type: string
       use_official_transcript:
-        description: "跳过视频下载，直接用官方字幕+PPT OCR。适合视频会 403 的旧学期课：更快、对平台请求更少（视频缺失时本就会自动兜底字幕，此项是主动跳过视频）"
+        description: "Skip video download; use official subtitles + PPT OCR directly. Best for old-semester courses whose videos 403 — faster, fewer platform requests (missing videos already fall back to subtitles automatically; this proactively skips video)"
         required: false
         default: false
         type: boolean

@@ -1592,7 +1592,7 @@ document.addEventListener("alpine:init", () => {
         var id = "srv:" + self._svHash(text);
         if (seen[id]) return;              // dedupe identical generations
         seen[id] = true;
-        out.push({ id: id, text: text, label: "服务器版本",
+        out.push({ id: id, text: text, label: "服务器版本（约1:4）",
                    model: model || "server", at: at || "", source: "srv" });
       };
       var hist = [];
@@ -1747,6 +1747,24 @@ document.addEventListener("alpine:init", () => {
     sumverDaysLeft(item) {
       var ms = this._SUMVER_TTL_DAYS * 86400000 - (Date.now() - Date.parse(item.deletedAt || 0));
       return Math.max(0, Math.ceil(ms / 86400000));
+    },
+    // Format an ISO timestamp as Beijing time, regardless of the viewer's own
+    // timezone. Backend times (datetime.now().isoformat() on GitHub Actions) are
+    // UTC but written without a 'Z'; treat a timezone-less string as UTC so it
+    // isn't misread as local. Client-generated times already carry 'Z'.
+    _fmtTime(iso) {
+      if (!iso) return "";
+      var s = String(iso);
+      if (!/[zZ]|[+-]\d\d:?\d\d$/.test(s)) s = s.replace(" ", "T") + "Z";
+      var d = new Date(s);
+      if (isNaN(d.getTime())) return String(iso);
+      try {
+        return d.toLocaleString("zh-CN", {
+          timeZone: "Asia/Shanghai", hour12: false,
+          year: "numeric", month: "2-digit", day: "2-digit",
+          hour: "2-digit", minute: "2-digit",
+        });
+      } catch (e) { return d.toLocaleString(); }
     },
     _renderSummarySoon() {
       this.$nextTick(function () {

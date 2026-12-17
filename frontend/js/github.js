@@ -1,7 +1,8 @@
 /**
  * GitHub API client for reading/writing the encrypted database.
  *
- * Read:  raw.githubusercontent.com (binary, no base64 overhead for 57MB file)
+ * Read:  api.github.com Git Data API — blobs via Accept: application/vnd.github.raw
+ *        (binary, no base64 overhead), index/tree/commit via the JSON API.
  * Write: Git Data API (blobs → tree → commit → update ref) for large files
  */
 
@@ -16,6 +17,38 @@ function _ghHeaders(token) {
   };
 }
 
+// fetch() throws a TypeError ("Failed to fetch") when the request never reaches
+// the server — a network-level failure, distinct from an HTTP error response
+// (4xx/5xx, which resolve normally). This is common when the browser can't reach
+// api.github.com: flaky networks, or GitHub being blocked/throttled (notably on
+// mainland-China campus networks — the page itself loads from github.io, a
+// different host that may be reachable while the API is not). Retry those a few
+// times with backoff; return any HTTP response as-is for the caller to handle.
+// On repeated network failure, throw a clear, actionable message instead of the
+// cryptic "Failed to fetch".
+async function _ghFetch(url, opts, tries) {
+  tries = tries || 3;
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fetch(url, opts);
+    } catch (e) {
+      lastErr = e;
+      if (i < tries - 1) {
+        await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+      }
+    }
+  }
+  const err = new Error(
+    "无法连接 GitHub 接口（api.github.com）。页面能打开说明不是网站本身的问题，"
+    + "而是你的网络连不上 GitHub 的数据接口——常见于校园网/国内网络对 GitHub 的限制。"
+    + "请检查网络或开启代理后点 Retry。（底层错误："
+    + ((lastErr && lastErr.message) || lastErr) + "）"
+  );
+  err.isNetwork = true;
+  throw err;
+}
+
 function _detectRepo() {
   const host = location.hostname;
   const path = location.pathname;
@@ -28,7 +61,7 @@ function _detectRepo() {
 }
 
 async function _getLatestCommitSha(owner, repo, branch, token) {
-  const res = await fetch(
+  const res = await _ghFetch(
     `${_GH_API}/repos/${owner}/${repo}/git/ref/heads/${branch}`,
     { headers: _ghHeaders(token) }
   );
@@ -44,7 +77,7 @@ async function _getLatestCommitSha(owner, repo, branch, token) {
 }
 
 async function _fetchBlobBytes(owner, repo, blobSha, token) {
-  const res = await fetch(
+  const res = await _ghFetch(
     `${_GH_API}/repos/${owner}/${repo}/git/blobs/${blobSha}`,
     {
       headers: {
@@ -67,14 +100,14 @@ async function _fetchShardManifest(owner, repo, branch, token) {
   //     legacy?: { name, sha, compressed } }  // legacy only
   const commitSha = await _getLatestCommitSha(owner, repo, branch, token);
 
-  const commitRes = await fetch(
+  const commitRes = await _ghFetch(
     `${_GH_API}/repos/${owner}/${repo}/git/commits/${commitSha}`,
     { headers: _ghHeaders(token) }
   );
   if (!commitRes.ok) throw new Error(`Failed to get commit: ${commitRes.status}`);
   const treeSha = (await commitRes.json()).tree.sha;
 
-  const treeRes = await fetch(
+  const treeRes = await _ghFetch(
     `${_GH_API}/repos/${owner}/${repo}/git/trees/${treeSha}?recursive=1`,
     { headers: _ghHeaders(token) }
   );

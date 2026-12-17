@@ -104,9 +104,21 @@ const _saveStarred = (set) => localStorage.setItem(
   _LS + "starred", JSON.stringify(Array.from(set))
 );
 
+// Backend times (datetime.now().isoformat() on the GitHub Actions runner) are
+// UTC but written WITHOUT a 'Z', so new Date(str) misreads them as the viewer's
+// local time — a Beijing user then sees "ago" inflated by 8h. Treat a
+// timezone-less string as UTC. Client-generated times already carry 'Z'.
+function _parseServerTime(iso) {
+  var s = String(iso || "");
+  if (!/[zZ]|[+-]\d\d:?\d\d$/.test(s)) s = s.replace(" ", "T") + "Z";
+  return new Date(s);
+}
+
 function _relativeTime(iso) {
   if (!iso) return "";
-  const d = Date.now() - new Date(iso).getTime();
+  const t = _parseServerTime(iso).getTime();
+  if (isNaN(t)) return "";
+  const d = Date.now() - t;
   const m = Math.floor(d / 60000);
   if (m < 1) return "just now";
   if (m < 60) return m + "m ago";
@@ -114,7 +126,7 @@ function _relativeTime(iso) {
   if (h < 24) return h + "h ago";
   const days = Math.floor(h / 24);
   if (days < 30) return days + "d ago";
-  return new Date(iso).toLocaleDateString();
+  return _parseServerTime(iso).toLocaleDateString();
 }
 
 /* Escape HTML special chars so lecture/summary/transcript content can't
@@ -398,7 +410,7 @@ document.addEventListener("alpine:init", () => {
           );
         }
 
-        this.courses = this._sortCoursesByStar(ICS.db.getCourses());
+        this.courses = this._sortCoursesByStar(this._applyCourseTouch(ICS.db.getCourses()));
         this.view = "courses";
         this.loadTrash();   // fire-and-forget; hides trashed courses once loaded
         this.loadTitles();  // fire-and-forget; AI titles for the outline panel
@@ -472,15 +484,59 @@ document.addEventListener("alpine:init", () => {
       if (view !== "lectures") this.exportDialogOpen = false;
     },
     _sortCoursesByStar(list) {
-      // Stable two-key sort: starred first (descending = pinned), then
-      // by the existing last_updated DESC the SQL already produced.
+      // Two-key sort: starred first (pinned), then last_updated DESC. We sort by
+      // last_updated here (not just the SQL order) so a client re-summary that
+      // bumps a course's time actually floats it to the top. Timezone-less
+      // backend times are read as UTC; null/invalid sort last.
       var starred = this.starred;
+      function ts(c) {
+        var t = _parseServerTime(c && c.last_updated).getTime();
+        return isNaN(t) ? -Infinity : t;
+      }
       return list.slice().sort(function (a, b) {
         var sa = starred.has(String(a.course_id)) ? 0 : 1;
         var sb = starred.has(String(b.course_id)) ? 0 : 1;
         if (sa !== sb) return sa - sb;
-        return 0;  // preserve SQL order within each group
+        return ts(b) - ts(a);  // newer first within each group
       });
+    },
+    // A frontend 重新整理 (client re-summary) is a real update but never touches
+    // the DB's processed_at, so the card's "ago" wouldn't move. Record the moment
+    // in localStorage and fold it into last_updated so the bump survives reloads
+    // and floats the course up — mirroring how the client version lives in
+    // localStorage too. (check / single_run / backend resummarize already bump
+    // processed_at, so they need nothing here.)
+    _COURSE_TOUCH_KEY: "ics_course_touched",
+    _loadCourseTouch() {
+      try { return JSON.parse(localStorage.getItem(this._COURSE_TOUCH_KEY) || "{}") || {}; }
+      catch (e) { return {}; }
+    },
+    _applyCourseTouch(list) {
+      var touch = this._loadCourseTouch();
+      (list || []).forEach(function (c) {
+        var t = touch[String(c.course_id)];
+        if (!t) return;
+        var cur = _parseServerTime(c.last_updated).getTime();
+        var tt = _parseServerTime(t).getTime();
+        if (isNaN(cur) || (!isNaN(tt) && tt > cur)) c.last_updated = t;
+      });
+      return list;
+    },
+    _touchCourse(courseId) {
+      if (!courseId) return;
+      var id = String(courseId);
+      var nowIso = new Date().toISOString();
+      var touch = this._loadCourseTouch();
+      touch[id] = nowIso;
+      try { localStorage.setItem(this._COURSE_TOUCH_KEY, JSON.stringify(touch)); } catch (e) {}
+      // Reflect it immediately in the loaded list + current course, then re-sort.
+      (this.courses || []).forEach(function (c) {
+        if (String(c.course_id) === id) c.last_updated = nowIso;
+      });
+      if (this.currentCourse && String(this.currentCourse.course_id) === id) {
+        this.currentCourse.last_updated = nowIso;
+      }
+      this.courses = this._sortCoursesByStar(this.courses || []);
     },
     goBack() {
       const p = this._history.pop();
@@ -1997,6 +2053,9 @@ document.addEventListener("alpine:init", () => {
         this._rebuildSumverList();
         this.sumver.selectedId = ver.id;
         this._persistSumver(subId);
+        // A re-summary counts as an update: bump the course's "ago" (persisted,
+        // so it survives reloads and floats the course to the top).
+        this._touchCourse((this.currentCourse && this.currentCourse.course_id) || lec.course_id);
         this._toast("已生成「" + lv.label + "」并加入版本记录，可在上方挑选或删除", "success");
         this._renderSummarySoon();
       } catch (e) {

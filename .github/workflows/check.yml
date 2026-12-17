@@ -8,6 +8,14 @@ on:
 permissions:
   contents: write
 
+# Serialize with every other workflow that force-pushes the `data` branch
+# (single_run, delete_course, trash_gc) so two runs can't race and have the
+# later force-push clobber the earlier one's fresh work. cancel-in-progress
+# false = queue and wait, never drop a run's results.
+concurrency:
+  group: db-reset
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest

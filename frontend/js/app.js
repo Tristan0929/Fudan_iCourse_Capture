@@ -37,6 +37,21 @@ var _idbName = "ics_cache_v2";
 // on cold caches and accumulates fast over 100+ shard reads.
 var _idbPromise = null;
 
+// Fingerprint of the frontend DB schema (djb2 over schema.js's SCHEMA_SQL).
+// The merged-DB cache embeds a built sqlite DB, so when the schema gains a
+// column (e.g. transcript_source) a cache built with the OLD schema would be
+// reloaded as-is and every query on the new column throws "no such column".
+// Keying the merged cache by this fingerprint auto-invalidates it on ANY
+// schema change — no manual version bump — forcing a rebuild from shards,
+// which DO apply the current schema. Shard/index caches are raw data (not
+// schema-bearing) so they stay keyed by git sha.
+function _schemaFingerprint() {
+  var s = (window.ICS && ICS.schema && ICS.schema.SCHEMA_SQL) || "";
+  var h = 5381;
+  for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
 function _idbOpen() {
   if (_idbPromise) return _idbPromise;
   _idbPromise = new Promise(function(resolve, reject) {
@@ -184,9 +199,12 @@ async function _fetchAndDecryptIndex(owner, repo, indexSha, password, token) {
 }
 
 async function _loadFromShardManifest(manifest, owner, repo, password, token, progress) {
-  // 0) Check if the full merged DB is already cached for this commit SHA.
-  //    If the data branch hasn't moved, we can skip ALL shard loading.
-  var mergedKey = "merged:" + manifest.commitSha;
+  // 0) Check if the full merged DB is already cached for this commit SHA
+  //    AND this schema fingerprint.  If the data branch hasn't moved and the
+  //    schema is unchanged, we can skip ALL shard loading.  Including the
+  //    fingerprint means a schema change (new column) discards the stale
+  //    merged DB instead of loading one that lacks the column.
+  var mergedKey = "merged:" + _schemaFingerprint() + ":" + manifest.commitSha;
   var cachedMerged = await _idbGet(mergedKey);
   if (cachedMerged) {
     await ICS.db.initDB(cachedMerged);

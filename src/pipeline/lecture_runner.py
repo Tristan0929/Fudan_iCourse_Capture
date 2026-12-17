@@ -447,6 +447,29 @@ class LectureRunner:
             self._reporter.info(
                 f"    [FAIL] Transcription error: {type(e).__name__}: {e}"
             )
+            # A 403/Forbidden means the platform is blocking this video download;
+            # retrying the same stream won't help.  Switch straight to official
+            # subtitles (+ PPT OCR, combined in _summarize) so a multi-course run
+            # auto-recovers on the spot instead of burning 3 ASR retries first.
+            if (
+                ("403" in str(e) or "Forbidden" in str(e))
+                and not config.USE_OFFICIAL_TRANSCRIPT
+            ):
+                self._reporter.info(
+                    "    [Fallback] Video download forbidden (403); "
+                    "switching to official subtitles + PPT..."
+                )
+                official = (
+                    self._try_official_transcript(sub_id)
+                    or self._try_relaxed_official(sub_id)
+                )
+                if official is not None:
+                    # The helper already released the audio slot on success.
+                    self._used_official = True
+                    self._reporter.info(
+                        "    [OK] Recovered via official subtitles after 403."
+                    )
+                    return official
             self._release_audio(sub_id)
             self._db.update_error(sub_id, "transcribe", str(e))
             raise

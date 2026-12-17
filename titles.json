@@ -1,4 +1,9 @@
 {
+  "656222": {
+    "title": "拉美政治与对外关系课程导论",
+    "model": "deepseek:deepseek-flash",
+    "generated_at": "2026-12-17T17:09:38.028Z"
+  },
   "657259": {
     "title": "营销科技与决策系统课程导论",
     "model": "deepseek:deepseek-flash",

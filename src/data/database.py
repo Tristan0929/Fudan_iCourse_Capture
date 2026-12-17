@@ -194,14 +194,26 @@ class Database:
 
     def get_transcribed_lectures(self, course_id: str | None = None,
                                   sub_ids: set | list | None = None) -> list[dict]:
-        """Lectures that already have a transcript (for batch re-summary).
+        """Lectures with re-summarizable source material (for batch re-summary).
         Returns them regardless of processed_at so a re-summary run can
         refresh existing summaries without re-doing ASR.
 
-        Filter by ``course_id`` (all transcribed lectures of one course), or by
-        an explicit set of ``sub_ids`` (precise, across courses — takes
+        A lecture qualifies if it already has a stored transcript OR has
+        OCR'd PPT pages — the latter covers lectures whose ASR was empty/
+        sparse and had no official subtitle, so their summary was built from
+        PPT alone and the transcript is empty.  Both are summarizable in the
+        DB-only RESUMMARIZE path (no download / ASR / OCR).
+
+        Filter by ``course_id`` (all such lectures of one course), or by an
+        explicit set of ``sub_ids`` (precise, across courses — takes
         precedence when given)."""
-        where = ["l.transcript IS NOT NULL", "TRIM(l.transcript) != ''"]
+        where = [
+            "("
+            "(l.transcript IS NOT NULL AND TRIM(l.transcript) != '') "
+            "OR EXISTS (SELECT 1 FROM ppt_pages p WHERE p.sub_id = l.sub_id "
+            "AND p.ocr_status = 'done' AND p.text IS NOT NULL AND p.text != '')"
+            ")"
+        ]
         params: list = []
         if sub_ids:
             ids = [str(s) for s in sub_ids]

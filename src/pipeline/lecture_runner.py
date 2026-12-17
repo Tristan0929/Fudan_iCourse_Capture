@@ -108,25 +108,41 @@ class LectureRunner:
             return existing["summary"]
 
         # ── Fast re-summary path ───────────────────────────────────────
-        # Under RESUMMARIZE, when the transcript already exists, skip ALL
-        # media work — NO video/audio download, NO ASR, NO PPT re-fetch/OCR,
-        # NO prefetch of the next lecture.  Just re-run the (updated 1:4)
-        # prompt over the stored transcript + already-OCR'd PPT text.  This
-        # is what makes a re-summary fast and cheap.
-        if config.RESUMMARIZE and existing and (existing.get("transcript") or "").strip():
-            transcript = existing["transcript"]
-            self._reporter.info(
-                f"    [Re-summary] Reusing stored transcript "
-                f"({len(transcript)} chars) — no download / ASR / OCR."
-            )
-            summary = self._summarize(sub_id, course_title, transcript, None)
-            if summary is None:
-                return None
-            self._db.mark_processed(sub_id)
-            self._db.clear_error(sub_id)
-            elapsed = time.time() - t_start
-            self._reporter.lecture_done(course_title, sub_title, elapsed)
-            return summary
+        # Under RESUMMARIZE, skip ALL media work — NO video/audio download,
+        # NO ASR, NO PPT re-fetch/OCR, NO prefetch of the next lecture — and
+        # re-run the (updated 1:4) prompt over whatever source text is already
+        # stored.  That source is the stored transcript, the already-OCR'd PPT
+        # text, or both.  Lectures whose ASR was empty/sparse with no official
+        # subtitle have an EMPTY transcript and were summarized from PPT alone;
+        # we must still be able to re-summarize those here (otherwise the run
+        # would fall through to the full ASR path, which has no login session).
+        if config.RESUMMARIZE and existing:
+            transcript = existing.get("transcript") or ""
+            has_ppt = bool(self._db.get_done_ppt_pages(sub_id))
+            if transcript.strip() or has_ppt:
+                # Reset source flags (the fast path skips _get_transcript,
+                # which is where they're normally cleared) so a prior
+                # lecture's state can't leak into this summary's model label.
+                self._used_official = False
+                self._used_whisper = False
+                if transcript.strip():
+                    self._reporter.info(
+                        f"    [Re-summary] Reusing stored transcript "
+                        f"({len(transcript)} chars) — no download / ASR / OCR."
+                    )
+                else:
+                    self._reporter.info(
+                        "    [Re-summary] No transcript; re-summarizing from "
+                        "stored PPT OCR — no download / ASR / OCR."
+                    )
+                summary = self._summarize(sub_id, course_title, transcript, None)
+                if summary is None:
+                    return None
+                self._db.mark_processed(sub_id)
+                self._db.clear_error(sub_id)
+                elapsed = time.time() - t_start
+                self._reporter.lecture_done(course_title, sub_title, elapsed)
+                return summary
 
         # ── Phase B — submit PPT pipeline (fetch + dedup, no OCR yet) ──
         # OCR is deferred (defer_ocr=True) so ASR in Phase D gets exclusive

@@ -483,8 +483,8 @@ def run():
             _scoped = sum(1 for c in config.COURSE_IDS
                           if config.COURSE_SUBS and c in config.COURSE_SUBS)
             reporter.info(
-                f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
-                f"across {len(config.COURSE_IDS)} course(s)"
+                f"[Re-summary] {len(all_lectures)} re-summarizable lecture(s) "
+                f"(transcript and/or PPT) across {len(config.COURSE_IDS)} course(s)"
                 + (f" ({_scoped} course(s) scoped to specific sub_ids)" if _scoped else "")
                 + (f"; skipping {skipped} excluded sub_id(s)." if skipped else ".")
             )

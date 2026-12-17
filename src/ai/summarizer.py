@@ -191,10 +191,11 @@ class Summarizer:
             # 显式设足够大的 max_tokens：不设时各家默认会把输出截断在约 4-8K
             # token（≈6000 汉字），正是“输出太短”的主因。长逐字稿（可达 12 万字）
             # 的 1:4 详细笔记可逼近 5 万字；5 万汉字在最坏情况（含大量公式/英文/
-            # markdown，≈1 字/token）约需 5 万 token，故设 50000，覆盖 5 万字。
-            # 各家上限均不低于此：deepseek-flash（V4.1-Flash）单次输出上限 384K、
-            # Gemini ~65K，50000 均不超。
-            max_tokens=50000,
+            # markdown，≈1 字/token）约需 5 万 token。英文笔记更费字符但省 token
+            # （约 3-4 字符/token），10 万字符英文输出 ≈ 2.5-4 万 token。设 60000 给
+            # 公式密集的长英文/中文输出留足余量，同时仍在最矮的 Gemini（~65K）之下；
+            # deepseek-flash（V4.1-Flash）上限 384K，各家均不低于此。
+            max_tokens=60000,
             # temperature=0.3,
             timeout=180,
         )
@@ -207,7 +208,7 @@ class Summarizer:
         finish = getattr(response.choices[0], "finish_reason", None)
         if finish == "length":
             print(
-                f"[Summarizer] ⚠ WARNING: output hit max_tokens={50000} and was "
+                f"[Summarizer] ⚠ WARNING: output hit max_tokens={60000} and was "
                 f"TRUNCATED (finish_reason=length). The note may end mid-sentence; "
                 f"raise max_tokens if this recurs."
             )

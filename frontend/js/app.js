@@ -1933,7 +1933,7 @@ document.addEventListener("alpine:init", () => {
             + (hasTx ? "录音文本" : "课件（PPT）文字")
             + "（目标约 " + target + " 字）：\n\n" + body;
         }
-        var out = await this._llmChat(config, system, user, 50000);
+        var out = await this._llmChat(config, system, user, 60000);
         if (!out || !out.trim()) throw new Error("模型返回空内容");
         // Record every generation as a version: compare them, pick a favourite,
         // and delete the worse ones into the 15-day recycle bin.

@@ -169,8 +169,13 @@ class Summarizer:
                 "lecture mentions homework, exams, attendance or group sign-ups, put "
                 "them under a heading titled \"[Course Reminders]\" at the very top. "
                 "Keep key foreign/technical terms in their original form.\n\n"
+                # ``target`` is a CHARACTER count (len(content)//4). English words
+                # average ~6 characters, so labeling it "words" would ask for ~6x
+                # too much (longer than the input). Give the length hint in
+                # characters — consistent with the Chinese branch's 字 count.
                 f"Below is the transcript of the course \"{title}\" (aim for roughly "
-                f"{target} words of notes). Begin the notes now:\n\n{content}"
+                f"{target} characters of notes, about {max(1, target // 6)} words). "
+                f"Begin the notes now:\n\n{content}"
             )
         else:
             user_content = (

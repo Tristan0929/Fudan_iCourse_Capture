@@ -1923,8 +1923,11 @@ document.addEventListener("alpine:init", () => {
             + "Use \"I.\", \"II.\", \"III.\" … for top-level headings (not 一、二、三). "
             + "Put any homework/exam/attendance notes under \"[Course Reminders]\".\n\n"
             + (hasTx ? "Transcript" : "Lecture slides (PPT OCR)")
+            // target is a CHARACTER count (body.length / ratio); label it as
+            // characters, not words — English words average ~6 chars, so "words"
+            // would ask for ~6x too much (longer than the input).
             + " of the course \"" + (lec.course_title || "") + "\" (aim for about "
-            + target + " words):\n\n" + body;
+            + target + " characters, ~" + Math.max(1, Math.round(target / 6)) + " words):\n\n" + body;
         } else {
           user = "课程《" + (lec.course_title || "") + "》的"
             + (hasTx ? "录音文本" : "课件（PPT）文字")

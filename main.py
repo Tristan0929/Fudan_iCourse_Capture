@@ -465,14 +465,27 @@ def run():
             for course_id in config.COURSE_IDS:
                 lecs = db.get_transcribed_lectures(course_id=course_id)
                 title = lecs[0]["course_title"] if lecs else course_id
+                # If this course was given specific sub_ids via COURSE_SUBS
+                # (the "courseId:sub,sub;courseId2:sub" form), re-summarize ONLY
+                # those lectures; otherwise the whole course.
+                only_sids = (
+                    set(config.COURSE_SUBS[course_id])
+                    if config.COURSE_SUBS and course_id in config.COURSE_SUBS
+                    else None
+                )
                 for lec in lecs:
+                    if only_sids is not None and str(lec["sub_id"]) not in only_sids:
+                        continue
                     if str(lec["sub_id"]) in config.EXCLUDE_SUB_IDS:
                         skipped += 1
                         continue
                     all_lectures.append((course_id, title, lec))
+            _scoped = sum(1 for c in config.COURSE_IDS
+                          if config.COURSE_SUBS and c in config.COURSE_SUBS)
             reporter.info(
                 f"[Re-summary] {len(all_lectures)} lecture(s) with transcript "
                 f"across {len(config.COURSE_IDS)} course(s)"
+                + (f" ({_scoped} course(s) scoped to specific sub_ids)" if _scoped else "")
                 + (f"; skipping {skipped} excluded sub_id(s)." if skipped else ".")
             )
         scheduler = Scheduler(reporter=reporter)

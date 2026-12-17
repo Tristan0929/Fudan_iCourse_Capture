@@ -615,8 +615,9 @@ document.addEventListener("alpine:init", () => {
       return (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
     },
     _summaryMdFor(lec) {
-      if (!lec.summary || !lec.summary.trim()) return null;
-      return "# " + this._lectureHeading(lec) + "\n\n" + lec.summary.trim() + "\n";
+      var sm = this._summaryTextFor(lec);
+      if (!sm || !sm.trim()) return null;
+      return "# " + this._lectureHeading(lec) + "\n\n" + sm.trim() + "\n";
     },
     _transcriptTxtFor(lec) {
       var full = ICS.db.getLecture(lec.sub_id);
@@ -887,6 +888,7 @@ document.addEventListener("alpine:init", () => {
     },
 
     async exportSelectedToPdf() {
+      var self = this;
       var selected = this.getExportableLectures().filter(
         function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
       );
@@ -958,7 +960,7 @@ document.addEventListener("alpine:init", () => {
       };
 
       var sectionsHtml = selected.map(function (lec, idx) {
-        var mdText = String(lec.summary || "").replace(/(\$\$[\s\S]+?\$\$|\$[^\n$]+?\$)/g, function (m) {
+        var mdText = String(self._summaryTextFor(lec) || "").replace(/(\$\$[\s\S]+?\$\$|\$[^\n$]+?\$)/g, function (m) {
           return m.replace(/(\\[,;:!])\s*\^/g, "$1{}^");
         });
         var bodyEl = document.createElement("div");
@@ -1076,8 +1078,9 @@ document.addEventListener("alpine:init", () => {
         var lec = selected[i];
         lines.push("## " + (lec.sub_title || "Untitled") + "（" + (lec.date || "") + "）");
         lines.push("");
-        if (lec.summary) {
-          lines.push(lec.summary.trim());
+        var sm = this._summaryTextFor(lec);
+        if (sm && sm.trim()) {
+          lines.push(sm.trim());
           lines.push("");
         }
         lines.push("---");
@@ -1421,7 +1424,9 @@ document.addEventListener("alpine:init", () => {
     },
     // detail mode: heading outline (TOC) parsed from the summary markdown
     get fpOutline() {
-      var s = this.currentLecture && this.currentLecture.summary;
+      // Parse from the version currently shown (so the outline tracks version
+      // switches and its heading order matches the rendered body).
+      var s = this.currentLecture ? this._summaryTextFor(this.currentLecture) : "";
       if (!s) return [];
       var out = [], lines = String(s).split(/\r?\n/), idx = 0;
       for (var i = 0; i < lines.length; i++) {
@@ -1666,6 +1671,19 @@ document.addEventListener("alpine:init", () => {
         if (v) return v.text || "";
       }
       return lec.summary || "";
+    },
+    // The summary text that downstream consumers (outline panel, Markdown /
+    // PDF export) should use for a given lecture: the version currently being
+    // viewed when it's the open lecture, else its stored server summary. Keeps
+    // "what you see" consistent across the body, outline and exports; batch
+    // exports of other lectures still use their server summary.
+    _summaryTextFor(lec) {
+      if (lec && this.currentLecture
+          && String(lec.sub_id) === String(this.currentLecture.sub_id)
+          && this.sumver.loaded === String(lec.sub_id)) {
+        return this.detailSummaryText() || lec.summary || "";
+      }
+      return lec && lec.summary ? lec.summary : "";
     },
     async doResummary() {
       var lec = this.currentLecture;

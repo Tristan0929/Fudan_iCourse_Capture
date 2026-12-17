@@ -134,17 +134,29 @@ class Summarizer:
                     "content": f"以下是课程《{title}》的录音文本，根据长度，你应该输出的字符数大约为{len(content) // 4}字，请开始总结：\n\n{content}",
                 },
             ],
-            # 显式设足够大的 max_tokens：不设时 DeepSeek 默认会把输出截断在约
-            # 4K token（≈6000 汉字），正是“输出太短”的主因。1:4 的详细笔记一节
-            # 可达一万余汉字，Gemini 这类已能到 ~15800 字，故放宽到 25000 token
-            # （≈3.7 万汉字，留足余量）。各家上限 DeepSeek 384K、Gemini 65K，均不超。
-            max_tokens=25000,
+            # 显式设足够大的 max_tokens：不设时各家默认会把输出截断在约 4-8K
+            # token（≈6000 汉字），正是“输出太短”的主因。长逐字稿（可达 12 万字）
+            # 的 1:4 详细笔记可逼近 5 万字；5 万汉字在最坏情况（含大量公式/英文/
+            # markdown，≈1 字/token）约需 5 万 token，故设 50000，覆盖 5 万字。
+            # 各家上限均不低于此：deepseek-flash（V4.1-Flash）单次输出上限 384K、
+            # Gemini ~65K，50000 均不超。
+            max_tokens=50000,
             # temperature=0.3,
             timeout=180,
         )
         if not response.choices:
             raise ValueError("API returned empty choices — likely content filter or quota exceeded")
         result = response.choices[0].message.content
+        # Detect a hard truncation: if the model stopped because it hit
+        # max_tokens (not because it finished), the note is cut mid-sentence.
+        # Surface it loudly so silent content loss can't slip through.
+        finish = getattr(response.choices[0], "finish_reason", None)
+        if finish == "length":
+            print(
+                f"[Summarizer] ⚠ WARNING: output hit max_tokens={50000} and was "
+                f"TRUNCATED (finish_reason=length). The note may end mid-sentence; "
+                f"raise max_tokens if this recurs."
+            )
         elapsed = time.time() - t0
         # Token usage helps explain run cost — every provider's billing is
         # token-based, and rate-limit decisions key off prompt size much

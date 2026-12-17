@@ -1806,7 +1806,7 @@ document.addEventListener("alpine:init", () => {
         var user = "课程《" + (lec.course_title || "") + "》的录音文本（目标约 " + target + " 字）：\n\n"
           + transcript
           + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
-        var out = await this._llmChat(config, system, user, 32768);
+        var out = await this._llmChat(config, system, user, 50000);
         if (!out || !out.trim()) throw new Error("模型返回空内容");
         // Record every generation as a version: compare them, pick a favourite,
         // and delete the worse ones into the 15-day recycle bin.

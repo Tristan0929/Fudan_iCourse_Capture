@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS lectures (
     processed_at TEXT, emailed_at TEXT,
     error_msg TEXT, error_count INTEGER DEFAULT 0,
     error_stage TEXT, summary_model TEXT,
+    summarized_at TEXT, summary_history TEXT,
     FOREIGN KEY (course_id) REFERENCES courses(course_id)
 );
 CREATE TABLE IF NOT EXISTS ppt_pages (
@@ -76,6 +77,14 @@ LECTURES_MIGRATION_COLUMNS: list[tuple[str, str]] = [
     ("error_count", "INTEGER DEFAULT 0"),
     ("error_stage", "TEXT"),
     ("summary_model", "TEXT"),
+    # When the current summary was generated (ISO-8601).  NULL for rows
+    # summarized before this column shipped.
+    ("summarized_at", "TEXT"),
+    # JSON array of PRIOR summaries kept when a lecture is re-summarized, so
+    # earlier generations aren't silently overwritten.  Each entry:
+    # {"text": str, "model": str, "at": iso}.  Empty/absent for lectures
+    # summarized only once.
+    ("summary_history", "TEXT"),
 ]
 
 # Columns added to ``ppt_pages`` after its initial shape shipped.

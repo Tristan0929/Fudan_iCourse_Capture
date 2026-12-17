@@ -1558,58 +1558,140 @@ document.addEventListener("alpine:init", () => {
       return lv + " · " + (r.model || "");
     },
     // ── Summary version history (per sub_id) ───────────────────────────
-    // Versions live in localStorage so they survive reloads. Each view
-    // captures the current server summary as a version (if not already
-    // kept or trashed); client re-summaries add more. Deleting moves a
-    // version to a 15-day recycle bin that auto-prunes on load.
+    // SERVER versions are the source of truth: the backend keeps every prior
+    // generation (first run + each re-summary) in lectures.summary_history,
+    // plus the current lectures.summary. We read those directly (deterministic,
+    // real generation timestamps) and merge in any CLIENT re-summaries kept in
+    // localStorage. Deleting hides a version into a 15-day recycle bin; for a
+    // server version "purge" just hides it permanently (its text stays safe in
+    // the DB). This replaces the old capture-on-view approach, which produced
+    // duplicate/inconsistent "服务器版本" entries with capture-time stamps.
     _SUMVER_TTL_DAYS: 15,
-    _sumverKey(subId) { return "ics_sumver_" + subId; },
-    _sumverTrashKey(subId) { return "ics_sumver_trash_" + subId; },
+    _sumverKey(subId) { return "ics_sumver_" + subId; },          // legacy (read-only, for migration)
+    _sumverTrashKey(subId) { return "ics_sumver_trash_" + subId; }, // legacy
+    _svClientKey(subId) { return "ics_sv2_client_" + subId; },
+    _svTrashKey(subId) { return "ics_sv2_trash_" + subId; },
+    _svPurgedKey(subId) { return "ics_sv2_purged_" + subId; },
     _sumverId() { return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); },
+    // Stable id for a server version, derived from its text (djb2) so the same
+    // generation keeps the same id across reloads — that's how delete/purge
+    // persist against versions that are rebuilt from the DB each time.
+    _svHash(s) {
+      var h = 5381, str = String(s == null ? "" : s);
+      for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+      return (h >>> 0).toString(36);
+    },
+    // Build the authoritative server-side versions for a lecture: prior
+    // generations (oldest→newest) from summary_history, then the current one.
+    _serverVersions(lec) {
+      if (!lec) return [];
+      var out = [], seen = {}, self = this;
+      var add = function (text, model, at) {
+        text = (text == null ? "" : String(text)).trim();
+        if (!text) return;
+        var id = "srv:" + self._svHash(text);
+        if (seen[id]) return;              // dedupe identical generations
+        seen[id] = true;
+        out.push({ id: id, text: text, label: "服务器版本",
+                   model: model || "server", at: at || "", source: "srv" });
+      };
+      var hist = [];
+      if (lec.summary_history) {
+        try { var p = JSON.parse(lec.summary_history); if (Array.isArray(p)) hist = p; } catch (e) {}
+      }
+      hist.forEach(function (h) { add(h && h.text, h && h.model, h && h.at); });
+      add(lec.summary, lec.summary_model, lec.summarized_at || lec.processed_at);
+      return out;
+    },
+    // Recompute sumver.list = (server versions) + (client re-summaries), minus
+    // anything in the recycle bin or permanently purged, sorted oldest→newest.
+    _rebuildSumverList() {
+      var sv = this.sumver;
+      var trashIds = {}; (sv.trash || []).forEach(function (v) { trashIds[v.id] = true; });
+      var purged = {}; (sv._purged || []).forEach(function (id) { purged[id] = true; });
+      var server = this._serverVersions(this.currentLecture).filter(function (v) {
+        return !trashIds[v.id] && !purged[v.id];
+      });
+      var client = (sv._client || []).filter(function (v) { return !trashIds[v.id]; });
+      var all = server.concat(client);
+      all.sort(function (a, b) { return (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0); });
+      sv.list = all;
+    },
     _loadSumver(subId) {
       subId = String(subId);
-      var list = [], trash = [];
-      try { list = JSON.parse(localStorage.getItem(this._sumverKey(subId)) || "[]") || []; } catch (e) { list = []; }
-      try { trash = JSON.parse(localStorage.getItem(this._sumverTrashKey(subId)) || "[]") || []; } catch (e) { trash = []; }
-      if (!Array.isArray(list)) list = [];
+      var client = [], trash = [], purged = [];
+      try { client = JSON.parse(localStorage.getItem(this._svClientKey(subId)) || "[]") || []; } catch (e) {}
+      try { trash = JSON.parse(localStorage.getItem(this._svTrashKey(subId)) || "[]") || []; } catch (e) {}
+      try { purged = JSON.parse(localStorage.getItem(this._svPurgedKey(subId)) || "[]") || []; } catch (e) {}
+      if (!Array.isArray(client)) client = [];
       if (!Array.isArray(trash)) trash = [];
-      // Prune recycle-bin entries older than the retention window.
-      var now = Date.now(), ttl = this._SUMVER_TTL_DAYS * 86400000;
-      trash = trash.filter(function (it) { return now - Date.parse(it.deletedAt || 0) < ttl; });
-      // One-time migration of the old single-entry re-summary store.
-      try {
-        var legacyRaw = localStorage.getItem(this._resummaryKey(subId));
-        if (legacyRaw) {
-          var leg = JSON.parse(legacyRaw);
-          var dup = function (v) { return v.text && leg && v.text.trim() === String(leg.text || "").trim(); };
-          if (leg && leg.text && !list.some(dup) && !trash.some(dup)) {
-            list.push({ id: this._sumverId(), text: leg.text,
-              label: (this._RESUMMARY_LEVELS[leg.level] || {}).label || "新版",
-              model: leg.model || "", at: leg.at || new Date().toISOString(), source: "client" });
-          }
-          localStorage.removeItem(this._resummaryKey(subId));
-        }
-      } catch (e) { /* ignore */ }
-      this.sumver = { list: list, trash: trash, selectedId: null, showTrash: false, showPanel: false, loaded: subId };
-      this._captureDbVersion(subId);     // snapshot current server summary if new
+      if (!Array.isArray(purged)) purged = [];
+      this._migrateLegacySumver(subId, client, trash);
+      // Prune recycle-bin entries past the retention window: a client entry
+      // just vanishes; a server entry becomes permanently hidden (its text is
+      // still safe in the DB) so it doesn't silently reappear.
+      var now = Date.now(), ttl = this._SUMVER_TTL_DAYS * 86400000, keep = [];
+      trash.forEach(function (v) {
+        if (now - Date.parse(v.deletedAt || 0) < ttl) { keep.push(v); return; }
+        if (v.source === "srv" && purged.indexOf(v.id) < 0) purged.push(v.id);
+      });
+      trash = keep;
+      this.sumver = { list: [], trash: trash, selectedId: null, showTrash: false,
+                      showPanel: false, loaded: subId, _client: client, _purged: purged };
+      this._rebuildSumverList();
       this._persistSumver(subId);
       this._selectLatest();
     },
-    _captureDbVersion(subId) {
-      var lec = this.currentLecture;
-      var text = lec && lec.summary ? String(lec.summary).trim() : "";
-      if (!text) return;
-      var same = function (v) { return (v.text || "").trim() === text; };
-      // Respect deletions: if this exact text was trashed, don't re-add it.
-      if (this.sumver.list.some(same) || this.sumver.trash.some(same)) return;
-      this.sumver.list.push({ id: this._sumverId(), text: text,
-        label: "服务器版本", model: "server", at: new Date().toISOString(), source: "db" });
+    // One-time import of the old capture-on-view stores into the new model:
+    // keep client re-summaries, drop the old db-captured entries (now sourced
+    // from the DB), carry trashed items over, then delete the legacy keys.
+    _migrateLegacySumver(subId, client, trash) {
+      var self = this;
+      try {
+        var oldList = JSON.parse(localStorage.getItem(this._sumverKey(subId)) || "[]");
+        if (Array.isArray(oldList)) oldList.forEach(function (v) {
+          if (v && v.source === "client" && v.text &&
+              !client.some(function (c) { return (c.text || "").trim() === v.text.trim(); })) {
+            client.push({ id: v.id || self._sumverId(), text: v.text, label: v.label || "新版",
+              model: v.model || "", at: v.at || new Date().toISOString(), source: "client" });
+          }
+        });
+      } catch (e) {}
+      try {
+        var oldTrash = JSON.parse(localStorage.getItem(this._sumverTrashKey(subId)) || "[]");
+        if (Array.isArray(oldTrash)) oldTrash.forEach(function (v) {
+          if (!v || !v.text || !v.deletedAt) return;
+          var src = v.source === "client" ? "client" : "srv";
+          var id = src === "client" ? (v.id || self._sumverId()) : ("srv:" + self._svHash(v.text));
+          if (!trash.some(function (t) { return t.id === id; })) {
+            trash.push({ id: id, text: v.text, label: v.label || "版本", model: v.model || "",
+              at: v.at || "", deletedAt: v.deletedAt, source: src });
+          }
+        });
+      } catch (e) {}
+      try {
+        var legRaw = localStorage.getItem(this._resummaryKey(subId));
+        if (legRaw) {
+          var leg = JSON.parse(legRaw);
+          if (leg && leg.text && !client.some(function (c) { return (c.text || "").trim() === String(leg.text).trim(); })) {
+            client.push({ id: this._sumverId(), text: leg.text,
+              label: (this._RESUMMARY_LEVELS[leg.level] || {}).label || "新版",
+              model: leg.model || "", at: leg.at || new Date().toISOString(), source: "client" });
+          }
+        }
+      } catch (e) {}
+      try {
+        localStorage.removeItem(this._sumverKey(subId));
+        localStorage.removeItem(this._sumverTrashKey(subId));
+        localStorage.removeItem(this._resummaryKey(subId));
+      } catch (e) {}
     },
     _persistSumver(subId) {
       subId = String(subId);
       try {
-        localStorage.setItem(this._sumverKey(subId), JSON.stringify(this.sumver.list));
-        localStorage.setItem(this._sumverTrashKey(subId), JSON.stringify(this.sumver.trash));
+        localStorage.setItem(this._svClientKey(subId), JSON.stringify(this.sumver._client || []));
+        localStorage.setItem(this._svTrashKey(subId), JSON.stringify(this.sumver.trash || []));
+        localStorage.setItem(this._svPurgedKey(subId), JSON.stringify(this.sumver._purged || []));
       } catch (e) { this._toast("本地保存失败（存储空间可能不足）", "error"); }
     },
     _selectLatest() {
@@ -1622,12 +1704,14 @@ document.addEventListener("alpine:init", () => {
     },
     selectSumver(id) { this.sumver.selectedId = id; this._renderSummarySoon(); },
     deleteSumver(id) {
-      var l = this.sumver.list, i = l.findIndex(function (v) { return v.id === id; });
-      if (i < 0) return;
-      var v = l[i];
-      v.deletedAt = new Date().toISOString();
-      this.sumver.trash.unshift(v);
-      l.splice(i, 1);
+      var v = this.sumver.list.find(function (x) { return x.id === id; });
+      if (!v) return;
+      this.sumver.trash.unshift({ id: v.id, text: v.text, label: v.label, model: v.model,
+        at: v.at, source: v.source, deletedAt: new Date().toISOString() });
+      if (v.source === "client") {
+        this.sumver._client = (this.sumver._client || []).filter(function (c) { return c.id !== id; });
+      }
+      this._rebuildSumverList();
       if (this.sumver.selectedId === id) this._selectLatest();
       this._persistSumver(String(this.currentLecture.sub_id));
       this._renderSummarySoon();
@@ -1637,16 +1721,27 @@ document.addEventListener("alpine:init", () => {
       var t = this.sumver.trash, i = t.findIndex(function (v) { return v.id === id; });
       if (i < 0) return;
       var v = t[i];
-      delete v.deletedAt;
       t.splice(i, 1);
-      this.sumver.list.push(v);
-      this.sumver.selectedId = v.id;
+      if (v.source === "client") {
+        this.sumver._client = this.sumver._client || [];
+        this.sumver._client.push({ id: v.id, text: v.text, label: v.label, model: v.model, at: v.at, source: "client" });
+      }
+      // Server versions reappear on rebuild once out of trash; clear any purge.
+      this.sumver._purged = (this.sumver._purged || []).filter(function (p) { return p !== id; });
+      this._rebuildSumverList();
+      this.sumver.selectedId = id;
       this._persistSumver(String(this.currentLecture.sub_id));
       this._renderSummarySoon();
       this._toast("已恢复该版本", "success");
     },
     purgeSumver(id) {
-      this.sumver.trash = this.sumver.trash.filter(function (v) { return v.id !== id; });
+      var v = this.sumver.trash.find(function (x) { return x.id === id; });
+      this.sumver.trash = this.sumver.trash.filter(function (x) { return x.id !== id; });
+      if (v && v.source === "srv") {
+        this.sumver._purged = this.sumver._purged || [];
+        if (this.sumver._purged.indexOf(id) < 0) this.sumver._purged.push(id);
+      }
+      this._rebuildSumverList();
       this._persistSumver(String(this.currentLecture.sub_id));
     },
     sumverDaysLeft(item) {
@@ -1719,7 +1814,9 @@ document.addEventListener("alpine:init", () => {
         var ver = { id: this._sumverId(), text: out.trim(), label: lv.label,
                     model: (config.provider || "") + ":" + (config.model || ""),
                     at: new Date().toISOString(), source: "client" };
-        this.sumver.list.push(ver);
+        this.sumver._client = this.sumver._client || [];
+        this.sumver._client.push(ver);
+        this._rebuildSumverList();
         this.sumver.selectedId = ver.id;
         this._persistSumver(subId);
         this._toast("已生成「" + lv.label + "」并加入版本记录，可在上方挑选或删除", "success");

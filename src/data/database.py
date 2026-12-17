@@ -403,14 +403,65 @@ class Database:
             ).fetchone()
         return int(row[0]) if row and row[0] is not None else 0
 
+    # Keep at most this many PRIOR summaries per lecture (the first/original is
+    # always preserved; the oldest middle ones are dropped past the cap).  Only
+    # re-summarized lectures accumulate any history, so DB growth stays bounded.
+    _SUMMARY_HISTORY_CAP = 6
+
     def update_summary(self, sub_id: str, summary: str, model: str):
-        """Save summary and model name."""
+        """Save summary and model name.
+
+        Before overwriting an existing summary, push the old one onto
+        ``summary_history`` so earlier generations (first run + each
+        re-summary) are never silently lost.  Identical re-generations are
+        not duplicated.
+        """
+        import json as _json
+
+        now = datetime.now().isoformat()
         with self._lock, self.conn:
+            row = self.conn.execute(
+                """SELECT summary, summary_model, summarized_at, summary_history
+                   FROM lectures WHERE sub_id = ?""",
+                (sub_id,),
+            ).fetchone()
+
+            history = []
+            if row is not None:
+                old_summary = (row["summary"] or "").strip()
+                if row["summary_history"]:
+                    try:
+                        parsed = _json.loads(row["summary_history"])
+                        if isinstance(parsed, list):
+                            history = parsed
+                    except (ValueError, TypeError):
+                        history = []
+                # Preserve the outgoing summary only if it has content and
+                # actually differs from the incoming one (skip no-op rewrites).
+                if old_summary and old_summary != (summary or "").strip() \
+                        and not any(
+                            (h or {}).get("text", "").strip() == old_summary
+                            for h in history
+                        ):
+                    history.append({
+                        "text": row["summary"],
+                        "model": row["summary_model"] or "",
+                        "at": row["summarized_at"] or "",
+                    })
+                    # Cap: always keep the first (original), trim oldest middle.
+                    if len(history) > self._SUMMARY_HISTORY_CAP:
+                        history = [history[0]] + history[
+                            -(self._SUMMARY_HISTORY_CAP - 1):
+                        ]
+
             self.conn.execute(
                 """UPDATE lectures
-                   SET summary = ?, summary_model = ?
+                   SET summary = ?, summary_model = ?,
+                       summarized_at = ?, summary_history = ?
                    WHERE sub_id = ?""",
-                (summary, model, sub_id),
+                (summary, model, now,
+                 _json.dumps(history, ensure_ascii=False) if history else None,
+                 sub_id),
             )
 
     def get_lecture(self, sub_id: str) -> dict | None:

@@ -560,6 +560,29 @@ async function _putTrash(owner, repo, token, list, sha) {
   return data.content ? data.content.sha : null;
 }
 
+// Safe recycle-bin edit: read the CURRENT trash.json (fresh sha), apply
+// ``mutate(list) -> newList``, then PUT with that fresh sha.  Retries on a 409
+// (sha raced — stale cached sha, a concurrent GC/backend write, or a
+// double-click) by re-reading and re-applying, so the write can't get wedged.
+// Returns { list, sha }.
+async function _putTrashOp(owner, repo, token, mutate, tries) {
+  tries = tries || 4;
+  let lastErr = null;
+  for (let i = 0; i < tries; i++) {
+    const cur = await _getTrash(owner, repo, token);
+    const list = mutate(Array.isArray(cur.list) ? cur.list.slice() : []);
+    try {
+      const sha = await _putTrash(owner, repo, token, list, cur.sha);
+      return { list, sha };
+    } catch (e) {
+      lastErr = e;
+      // Only a sha conflict is retryable; anything else (auth, network) rethrows.
+      if (!/\(409\)/.test(String((e && e.message) || ""))) throw e;
+    }
+  }
+  throw lastErr || new Error("写入垃圾桶失败：冲突重试多次仍失败");
+}
+
 // ── AI-generated lecture titles: titles.json on the `meta` branch ──────
 async function _getTitles(owner, repo, token) {
   const url = `${_GH_API}/repos/${owner}/${repo}/contents/titles.json?ref=meta`;
@@ -617,6 +640,7 @@ window.ICS.github = {
   getLatestWorkflowRun: _getLatestWorkflowRun,
   getTrash: _getTrash,
   putTrash: _putTrash,
+  putTrashOp: _putTrashOp,
   getTitles: _getTitles,
   putTitles: _putTitles,
   listSecretNames: _listSecretNames,

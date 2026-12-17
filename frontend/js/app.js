@@ -1194,9 +1194,49 @@ document.addEventListener("alpine:init", () => {
         this.trashList = Array.isArray(r.list) ? r.list : [];
         this.trashSha = r.sha;
         this._rebuildTrashedIds();
+        await this._reconcileTrashAgainstDb();
       } catch (e) {
         // Non-fatal: if meta/trash.json can't be read, just show all courses.
         console.warn("loadTrash failed:", e && e.message);
+      }
+    },
+    // A course that was re-processed AFTER it was trashed (its latest
+    // processed_at is newer than trashed_at) should come back to the course
+    // list automatically — re-running it is the user's intent to revive it,
+    // whether it was soft-trashed or purged-then-reappeared. Drop those entries
+    // from trash.json so they stop being hidden.
+    async _reconcileTrashAgainstDb() {
+      if (!Array.isArray(this.trashList) || !this.trashList.length) return;
+      var byId = {};
+      var courses = (this.courses && this.courses.length)
+        ? this.courses
+        : (ICS.db.getCourses() || []);
+      courses.forEach(function (c) { byId[String(c.course_id)] = c; });
+      var revived = {};
+      this.trashList.forEach(function (it) {
+        var c = byId[String(it.course_id)];
+        if (!c || !c.last_updated) return;
+        var tt = Date.parse(it.trashed_at);
+        var lu = Date.parse(c.last_updated);
+        if (!isNaN(tt) && !isNaN(lu) && lu > tt) revived[String(it.course_id)] = true;
+      });
+      if (!Object.keys(revived).length) return;
+      // Un-hide locally right away so the course list is correct this render.
+      this.trashList = this.trashList.filter(function (it) { return !revived[String(it.course_id)]; });
+      this._rebuildTrashedIds();
+      // Persist the removal to trash.json (best-effort; the local state above
+      // already fixes the view even if this write can't run).
+      try {
+        var creds = _loadCreds();
+        if (!creds?.token) return;
+        var res = await ICS.github.putTrashOp(this.repoOwner, this.repoName, creds.token, function (list) {
+          return list.filter(function (it) { return !revived[String(it.course_id)]; });
+        });
+        this.trashList = res.list;
+        this.trashSha = res.sha;
+        this._rebuildTrashedIds();
+      } catch (e) {
+        console.warn("reconcileTrash write failed:", e && e.message);
       }
     },
     openTrash() {
@@ -1242,10 +1282,15 @@ document.addEventListener("alpine:init", () => {
         this._TRASH_RETENTION_DAYS + " 天，期间可随时恢复；" + this._TRASH_RETENTION_DAYS + " 天后自动彻底删除。")) return;
       this.trashBusy = true;
       try {
-        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(course.course_id); });
-        list.push({ course_id: String(course.course_id), title: course.title || "", trashed_at: new Date().toISOString() });
-        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
-        this.trashList = list;
+        var cid = String(course.course_id);
+        var title = course.title || "";
+        var r = await ICS.github.putTrashOp(this.repoOwner, this.repoName, creds.token, function (list) {
+          var filtered = list.filter(function (it) { return String(it.course_id) !== cid; });
+          filtered.push({ course_id: cid, title: title, trashed_at: new Date().toISOString() });
+          return filtered;
+        });
+        this.trashList = r.list;
+        this.trashSha = r.sha;
         this._rebuildTrashedIds();
         this._unsubscribeCourse(course.course_id);
         this._toast("已移到垃圾桶（保留 " + this._TRASH_RETENTION_DAYS + " 天）", "success");
@@ -1262,9 +1307,12 @@ document.addEventListener("alpine:init", () => {
       if (!creds?.token) { this._toast("未登录或 PAT 缺失", "error"); return; }
       this.trashBusy = true;
       try {
-        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(courseId); });
-        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
-        this.trashList = list;
+        var cid = String(courseId);
+        var r = await ICS.github.putTrashOp(this.repoOwner, this.repoName, creds.token, function (list) {
+          return list.filter(function (it) { return String(it.course_id) !== cid; });
+        });
+        this.trashList = r.list;
+        this.trashSha = r.sha;
         this._rebuildTrashedIds();
         this._toast("已恢复（如需重新追踪请到订阅里添加）", "success");
       } catch (e) {
@@ -1284,9 +1332,12 @@ document.addEventListener("alpine:init", () => {
         await ICS.github.triggerDeleteWorkflow(
           this.repoOwner, this.repoName, "main", creds.token, [String(courseId)], null,
         );
-        var list = (this.trashList || []).filter(function (it) { return String(it.course_id) !== String(courseId); });
-        this.trashSha = await ICS.github.putTrash(this.repoOwner, this.repoName, creds.token, list, this.trashSha);
-        this.trashList = list;
+        var cid = String(courseId);
+        var r = await ICS.github.putTrashOp(this.repoOwner, this.repoName, creds.token, function (list) {
+          return list.filter(function (it) { return String(it.course_id) !== cid; });
+        });
+        this.trashList = r.list;
+        this.trashSha = r.sha;
         this._rebuildTrashedIds();
         this._toast("已触发彻底删除，数据将在几分钟内从远端清除", "success");
       } catch (e) {

@@ -290,7 +290,7 @@ document.addEventListener("alpine:init", () => {
     _fpBodyScroll: 0,   // remembered outline-panel scroll (restored on return)
     // Client-side on-demand re-summary (flash) — never overwrites the original;
     // the detail view can toggle between 原版 and the regenerated version.
-    resummary: { level: "brief", busy: false, show: false },
+    resummary: { level: "standard", busy: false, show: false },
     _resummaryCache: {},   // sub_id -> { text, model, level, at }  (legacy, migrated into sumver)
     // Summary version history (per sub_id, localStorage): keep every version
     // (the server/backend summary captured on view + client re-summaries),
@@ -1531,10 +1531,12 @@ document.addEventListener("alpine:init", () => {
       "- 若提到作业/考试/签到/组队等事项，用 ### 【课程事项提醒】放在开头。\n" +
       "直接开始，不要任何客套话，也不要输出课程名大标题。\n",
     _RESUMMARY_LEVELS: {
-      brief:    { label: "简略（约1:8）", ratio: 8,
-                  extra: "本次要更简洁：只保留核心结论、主干框架与关键要点，略去展开细节，目标长度约为录音稿的 1/8。" },
+      standard: { label: "原结构（约1:4）", ratio: 4,
+                  extra: "本次保持与首次整理一致的标准详略：总体偏详细、约为原文的 1/4，各部分完整展开，不额外压缩或扩写。" },
       detailed: { label: "更详细（约1:2.5）", ratio: 2.5,
                   extra: "本次要尽量详尽、身临其境：完整保留老师举的例子与类比、推导的每一步、师生问答与论证来龙去脉，目标长度约为录音稿的 1/2.5。" },
+      brief:    { label: "简略（约1:8）", ratio: 8,
+                  extra: "本次要更简洁：只保留核心结论、主干框架与关键要点，略去展开细节，目标长度约为录音稿的 1/8。" },
     },
     _resummaryKey(subId) { return "ics_resummary_" + subId; },
     loadResummary(subId) {

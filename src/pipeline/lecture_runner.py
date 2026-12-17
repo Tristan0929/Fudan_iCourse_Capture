@@ -38,6 +38,7 @@ threads pick up refreshed cookies through the shared ``ICourseClient``.
 
 from __future__ import annotations
 
+import re
 import time
 from typing import TYPE_CHECKING, Optional
 
@@ -450,30 +451,68 @@ class LectureRunner:
             self._db.update_error(sub_id, "transcribe", str(e))
             raise
 
-        # ASR ran but produced nothing usable (e.g. a near-silent / very
-        # low-volume recording — the video had audio but 0 segments came
-        # out).  Before giving up, fall back to the platform's official
-        # subtitles; only if those are empty too do we return no content.
-        if not (transcript and transcript.strip()):
+        # ASR ran but produced nothing usable.  Two cases:
+        #   (1) a truly empty transcript (0 segments), or
+        #   (2) a near-silent / very low-volume recording where ASR emits only
+        #       filler ("嗯 / yeah / okay …") — not empty, but no real content.
+        # Both mean the platform's official subtitles are worth a try; only if
+        # those are empty/also-sparse do we fall back to the ASR output.
+        asr_empty = not (transcript and transcript.strip())
+        asr_sparse = (not asr_empty) and self._transcript_is_sparse(transcript)
+        if asr_empty or asr_sparse:
             self._reporter.info(
-                "    ASR produced an empty transcript; trying official subtitles..."
+                "    ASR produced "
+                + ("an empty" if asr_empty else "a very sparse (almost no speech)")
+                + " transcript; trying official subtitles..."
             )
             official = (
                 self._try_official_transcript(sub_id)
                 or self._try_relaxed_official(sub_id)
             )
-            if official is not None:
+            # Use official only if it is clearly richer than the sparse ASR
+            # (for a genuinely empty class the official subs are filler too, so
+            # we keep whichever we have and let the summary say "no content").
+            if official is not None and (
+                asr_empty
+                or len((official[0] or "").strip()) > len(transcript.strip()) * 2
+            ):
                 self._used_official = True
                 self._reporter.info(
-                    "    [OK] Fell back to official subtitles after empty ASR."
+                    "    [OK] Fell back to official subtitles after "
+                    + ("empty" if asr_empty else "sparse") + " ASR."
                 )
                 return official
             self._reporter.info(
-                "    No official subtitles either — no content for this lecture."
+                "    No usable official subtitles — this lecture appears to "
+                "have no lecturable content."
             )
 
         self._db.update_transcript(sub_id, transcript)
         return transcript, segments
+
+    # Filler tokens that carry no lecture content, used to decide whether an
+    # ASR transcript is effectively empty (triggering the official-subtitle
+    # rescue).  Conservative by design — real lectures have thousands of
+    # substantive characters, so this only fires on near-silent recordings.
+    _FILLER_RE = re.compile(
+        r"(yeah|okay|ok|um+|uh+|huh|hmm+|mm+|mhm|yep|yup|\ber\b|hi|hey|"
+        r"what'?s up|you know|i see)",
+        re.IGNORECASE,
+    )
+    _FILLER_CJK_RE = re.compile(r"[嗯啊呃唉哦噢额诶呀哈嘿喔嗯]")
+
+    def _transcript_is_sparse(self, transcript: str, min_substantive: int = 120) -> bool:
+        """True when a non-empty transcript has almost no real content.
+
+        Strips whitespace, punctuation and common filler words/sounds, then
+        checks whether fewer than ``min_substantive`` word characters remain.
+        """
+        if not transcript:
+            return True
+        core = self._FILLER_RE.sub("", transcript)
+        core = self._FILLER_CJK_RE.sub("", core)
+        core = re.sub(r"[\s\W_]+", "", core, flags=re.UNICODE)  # keep CJK + latin + digits
+        return len(core) < min_substantive
 
     def _try_relaxed_official(
             self, sub_id: str) -> tuple[str, list[dict]] | None:

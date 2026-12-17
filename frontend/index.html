@@ -453,10 +453,21 @@
               </svg>
               <span x-text="resummary.busy ? '整理中…' : '重新整理'"></span>
             </button>
+            <!-- Version picker: small button beside 重新整理; opens the box below -->
+            <button type="button" @click="sumver.showPanel = !sumver.showPanel"
+                    x-show="sumver.loaded === String(currentLecture.sub_id) && sumver.list.length"
+                    :class="sumver.showPanel ? 'bg-gray-100 text-gray-700' : 'bg-white text-gray-600'"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-200 hover:bg-gray-50">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>
+              </svg>
+              <span x-text="'版本 ' + sumver.list.length"></span>
+            </button>
           </div>
 
-          <!-- Version history box -->
-          <div x-show="sumver.list.length" class="mt-3 rounded-xl border border-gray-200 bg-white p-3">
+          <!-- Version history box (revealed by the 版本 button) -->
+          <div x-show="sumver.showPanel && sumver.list.length" x-transition
+               class="mt-3 rounded-xl border border-gray-200 bg-white p-3">
             <div class="flex items-center gap-2 mb-2">
               <span class="text-xs font-medium text-gray-700">版本记录</span>
               <span class="text-[11px] text-gray-400"

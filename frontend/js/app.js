@@ -295,7 +295,7 @@ document.addEventListener("alpine:init", () => {
     // Summary version history (per sub_id, localStorage): keep every version
     // (the server/backend summary captured on view + client re-summaries),
     // switch between them, delete the worse ones into a 15-day recycle bin.
-    sumver: { list: [], trash: [], selectedId: null, showTrash: false },
+    sumver: { list: [], trash: [], selectedId: null, showTrash: false, showPanel: false, loaded: null },
     repoOwner: "", repoName: "", dataBranch: "data",
     _history: [],
     /* Subscriptions editor state — three-column layout:
@@ -1585,7 +1585,7 @@ document.addEventListener("alpine:init", () => {
           localStorage.removeItem(this._resummaryKey(subId));
         }
       } catch (e) { /* ignore */ }
-      this.sumver = { list: list, trash: trash, selectedId: null, showTrash: false, loaded: subId };
+      this.sumver = { list: list, trash: trash, selectedId: null, showTrash: false, showPanel: false, loaded: subId };
       this._captureDbVersion(subId);     // snapshot current server summary if new
       this._persistSumver(subId);
       this._selectLatest();

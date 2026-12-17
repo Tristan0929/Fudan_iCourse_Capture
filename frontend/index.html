@@ -439,19 +439,20 @@
         </nav>
 
         <!-- Re-summary control + version box (client-side; never overwrites original) -->
-        <!-- Show whenever there's a transcript (for 重新整理) OR there are existing
-             versions to view — the 版本 box must not depend on the transcript. -->
-        <div x-show="detailView === 'summary' && (currentLecture.transcript || (sumver.loaded === String(currentLecture.sub_id) && sumver.list.length))"
+        <!-- Show whenever the lecture can be re-summarized (transcript OR PPT) OR
+             there are existing versions to view — the 版本 box must not depend on
+             the source, and 重新整理 works from PPT alone for PPT-only lectures. -->
+        <div x-show="detailView === 'summary' && (_canResummarize() || (sumver.loaded === String(currentLecture.sub_id) && sumver.list.length))"
              class="mb-4">
           <div class="flex flex-wrap items-center gap-2 text-sm">
-            <select x-model="resummary.level" x-show="currentLecture.transcript"
+            <select x-model="resummary.level" x-show="_canResummarize()"
                     class="rounded-lg border border-gray-200 px-2 py-1 text-xs bg-white">
               <template x-for="(v, k) in _RESUMMARY_LEVELS" :key="k">
                 <option :value="k" x-text="v.label"></option>
               </template>
             </select>
             <button @click="doResummary()" :disabled="resummary.busy" type="button"
-                    x-show="currentLecture.transcript"
+                    x-show="_canResummarize()"
                     class="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">
               <svg x-show="resummary.busy" class="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
                 <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" opacity="0.25"/>

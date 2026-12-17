@@ -1793,6 +1793,16 @@ document.addEventListener("alpine:init", () => {
       if (!hasTx && hasPpt) return "ppt";
       return hasTx ? "asr" : "";
     },
+    // Whether the current lecture can be re-summarized in the browser — true
+    // when there's a transcript OR OCR'd PPT pages to summarize from. Lets the
+    // 重新整理 control show for PPT-only lectures (empty transcript), matching
+    // the backend RESUMMARIZE path.
+    _canResummarize() {
+      var lec = this.currentLecture;
+      if (!lec) return false;
+      return !!((lec.transcript && String(lec.transcript).trim())
+                || (this.currentPptPages || []).length);
+    },
     // Badge {label, cls} for a source key; null when there's no source.
     _sourceBadge(lec) {
       var map = {
@@ -1862,32 +1872,43 @@ document.addEventListener("alpine:init", () => {
         return;
       }
       var transcript = lec.transcript || "";
-      if (!transcript.trim()) { this._toast("本节没有逐字稿，无法重新整理", "error"); return; }
+      // PPT OCR text — the same secondary source the backend uses. Allow a
+      // re-summary from PPT alone when there's no transcript (empty-ASR /
+      // PPT-only lectures), mirroring the backend RESUMMARIZE path.
+      var pptText = "";
+      try {
+        var pages = ICS.db.getPptPages(subId) || [];
+        pptText = pages.map(function (p) { return p.text; }).filter(Boolean).join("\n");
+      } catch (e) { /* no ppt */ }
+      if (!transcript.trim() && !pptText.trim()) {
+        this._toast("本节既没有逐字稿也没有课件，无法重新整理", "error"); return;
+      }
       var lv = this._RESUMMARY_LEVELS[this.resummary.level];
       if (!lv) return;
       this.resummary.busy = true;
       try {
-        // Include PPT OCR text (same sources the backend uses).
-        var pptText = "";
-        try {
-          var pages = ICS.db.getPptPages(subId) || [];
-          pptText = pages.map(function (p) { return p.text; }).filter(Boolean).join("\n");
-        } catch (e) { /* no ppt */ }
+        var hasTx = !!transcript.trim();
         var system = this._RESUMMARY_BASE + lv.extra;
-        var target = Math.round(transcript.length / lv.ratio);
-        var body = transcript + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
+        // Build from transcript + PPT when both exist; from PPT alone otherwise.
+        var body = hasTx
+          ? (transcript + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : ""))
+          : pptText;
+        var target = Math.round(body.length / lv.ratio);
         var user;
-        if (this._detectLang(transcript) === "en") {
+        if (this._detectLang(hasTx ? transcript : pptText) === "en") {
           // English-taught course: anchor the output language to English so the
           // all-Chinese base prompt doesn't force Chinese notes.
           user = "IMPORTANT — LANGUAGE: This lecture is taught in English. Write the "
             + "ENTIRE note in English (every heading and all body text), NOT Chinese. "
             + "Use \"I.\", \"II.\", \"III.\" … for top-level headings (not 一、二、三). "
             + "Put any homework/exam/attendance notes under \"[Course Reminders]\".\n\n"
-            + "Transcript of the course \"" + (lec.course_title || "") + "\" (aim for about "
+            + (hasTx ? "Transcript" : "Lecture slides (PPT OCR)")
+            + " of the course \"" + (lec.course_title || "") + "\" (aim for about "
             + target + " words):\n\n" + body;
         } else {
-          user = "课程《" + (lec.course_title || "") + "》的录音文本（目标约 " + target + " 字）：\n\n" + body;
+          user = "课程《" + (lec.course_title || "") + "》的"
+            + (hasTx ? "录音文本" : "课件（PPT）文字")
+            + "（目标约 " + target + " 字）：\n\n" + body;
         }
         var out = await this._llmChat(config, system, user, 50000);
         if (!out || !out.trim()) throw new Error("模型返回空内容");

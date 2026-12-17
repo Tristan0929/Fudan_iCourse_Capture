@@ -1520,7 +1520,8 @@ document.addEventListener("alpine:init", () => {
     // touching the original — toggled in the detail view.
     _RESUMMARY_BASE:
       "你是专业的课程助教，请根据下面的课程录音文本（可能附带 PPT 文字）整理学习笔记。\n" +
-      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。主干章节的三级标题请用「一、二、三……」中文数字编号（如 ### 一、…、### 二、…）指引层级。\n" +
+      "- **首要规则——笔记语言必须与授课语言一致**：老师主要用英文授课就全程用英文写笔记（标题与正文都用英文）；中文授课就用中文。本提示词用中文书写只是说明要求，绝不代表笔记要用中文；用户消息开头若有语言指令，以其为准。\n" +
+      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。主干章节的三级标题编号须与笔记语言一致：中文笔记用「一、二、三……」（如 ### 一、…）；英文笔记用「I.、II.、III.……」（如 ### I. …），不要出现中文数字。\n" +
       "- 数学公式用规范 LaTeX（行内 $...$，行间 $$...$$），公式内不要出现中文。\n" +
       "- 去除口语冗余和识别错误，语言通顺；忠于原文，禁止编造录音中未提及的内容。\n" +
       "- 写成客观的学术笔记（像教科书章节），不要转述讲课过程：严禁「老师/教师/讲者说（强调/提到/指出/总结）」「课堂讨论」「这节课讲了」「我们」等以授课者或课堂为主语的措辞，把「老师说A是B」写成「A是B」；观点归属到真正的学者/作者/理论，而不是「老师」。\n" +
@@ -1748,6 +1749,22 @@ document.addEventListener("alpine:init", () => {
       var ms = this._SUMVER_TTL_DAYS * 86400000 - (Date.now() - Date.parse(item.deletedAt || 0));
       return Math.max(0, Math.ceil(ms / 86400000));
     },
+    // Rough dominant-script detection: 'en' when the Latin alphabet clearly
+    // dominates (English-taught course, even with a few stray Chinese chars),
+    // else 'zh'. Mirrors the backend so client re-summaries match the lecture
+    // language instead of defaulting to Chinese.
+    _detectLang(text) {
+      if (!text) return "zh";
+      var cjk = 0, latin = 0;
+      for (var i = 0; i < text.length; i++) {
+        var o = text.charCodeAt(i);
+        if ((o >= 0x4e00 && o <= 0x9fff) || (o >= 0x3400 && o <= 0x4dbf)) cjk++;
+        else if ((o >= 97 && o <= 122) || (o >= 65 && o <= 90)) latin++;
+      }
+      var total = cjk + latin;
+      if (!total) return "zh";
+      return (cjk / total) < 0.12 ? "en" : "zh";
+    },
     // Format an ISO timestamp as Beijing time, regardless of the viewer's own
     // timezone. Backend times (datetime.now().isoformat() on GitHub Actions) are
     // UTC but written without a 'Z'; treat a timezone-less string as UTC so it
@@ -1821,9 +1838,20 @@ document.addEventListener("alpine:init", () => {
         } catch (e) { /* no ppt */ }
         var system = this._RESUMMARY_BASE + lv.extra;
         var target = Math.round(transcript.length / lv.ratio);
-        var user = "课程《" + (lec.course_title || "") + "》的录音文本（目标约 " + target + " 字）：\n\n"
-          + transcript
-          + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
+        var body = transcript + (pptText ? ("\n\n【PPT 文字】\n" + pptText) : "");
+        var user;
+        if (this._detectLang(transcript) === "en") {
+          // English-taught course: anchor the output language to English so the
+          // all-Chinese base prompt doesn't force Chinese notes.
+          user = "IMPORTANT — LANGUAGE: This lecture is taught in English. Write the "
+            + "ENTIRE note in English (every heading and all body text), NOT Chinese. "
+            + "Use \"I.\", \"II.\", \"III.\" … for top-level headings (not 一、二、三). "
+            + "Put any homework/exam/attendance notes under \"[Course Reminders]\".\n\n"
+            + "Transcript of the course \"" + (lec.course_title || "") + "\" (aim for about "
+            + target + " words):\n\n" + body;
+        } else {
+          user = "课程《" + (lec.course_title || "") + "》的录音文本（目标约 " + target + " 字）：\n\n" + body;
+        }
         var out = await this._llmChat(config, system, user, 50000);
         if (!out || !out.trim()) throw new Error("模型返回空内容");
         // Record every generation as a version: compare them, pick a favourite,

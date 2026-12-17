@@ -29,13 +29,41 @@ def _is_transient(e: Exception) -> bool:
     code = getattr(e, "status_code", None)
     return code in (429, 500, 502, 503, 504)
 
+
+def _detect_lang(text: str) -> str:
+    """Rough dominant-script detection of a lecture transcript.
+
+    Returns 'en' when the Latin alphabet clearly dominates (an English-taught
+    course, even if a few stray Chinese chars slipped into the ASR), else 'zh'.
+    Used to force the note's language to match the lecture — otherwise the
+    all-Chinese prompt biases even English lectures toward Chinese output.
+    """
+    if not text:
+        return "zh"
+    cjk = latin = 0
+    for ch in text:
+        o = ord(ch)
+        if 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF:
+            cjk += 1
+        elif "a" <= ch <= "z" or "A" <= ch <= "Z":
+            latin += 1
+    total = cjk + latin
+    if total == 0:
+        return "zh"
+    # English only when CJK is a tiny fraction (handles a few stray Chinese
+    # chars in an otherwise English transcript); a genuinely bilingual course
+    # with substantial Chinese stays 'zh'.
+    return "en" if (cjk / total) < 0.12 else "zh"
+
+
 SYSTEM_PROMPT= r"""你是一个专业的课程助教。你的任务是根据用户提供的课程录音文本和ppt文字ocr部分，生成用于学生自学和期末复习的详细笔记。
+0. **首要规则——笔记语言必须与授课语言一致（最高优先级，凌驾于下方一切中文示例与措辞之上）**：老师主要用英文授课就**全程用英文**写笔记（标题与正文都用英文），老师主要用中文授课就用中文。本提示词本身用中文书写，只是说明要求，**绝不代表笔记要用中文**。详见第 9 条；用户消息开头若有语言指令，以其为准。
 1. **直接输出**：不要包含任何"好的"、"没问题"、"以下是总结"等客套话，不要输出全局课程名称大标题（由系统自动生成），直接开始总结即可。
 2. **文本清洗**：语言必须通顺、逻辑清晰，严格去除口语化表达、重复句和无意义的录音识别错误等。内容可能被识别成同音字，需要通过学术语境修复。
 2.1 **客观笔记体与知识归属（极重要）**：整理成一份客观、凝练的学术笔记（像教科书章节、或自己精读后做的笔记），而不是对讲课过程的转述或课堂实录。严禁任何叙述授课过程的措辞——不要出现"老师/教师/讲者/主讲人说（强调/提到/追问/指出/总结）""课堂讨论认为""课上提到""本次课/这节课讲了""接下来""我们"等以授课者或课堂为主语的表达；把"老师说A是B"直接写成"A是B"。观点、理论、案例要归属到其真正的提出者——具体的学者、作者、流派或理论名称（如"巴特勒提出……""勒南在原文中写道……""布迪厄的符号暴力理论认为……"），而不是归于"老师"或"课堂"。
 3. **格式严格**：
    - 必须使用 Markdown 格式排版。
-   - 标题结构清晰与级别限制：只允许使用三级及后续级别的标题（即只能使用`###`、`####`或`#####`），禁止使用 `#` 和 `##`。用清晰的标题组织结构。主干章节的三级标题请用「一、二、三……」中文数字编号（例如 `### 一、…`、`### 二、…`、`### 三、…`），便于按层级指引阅读。
+   - 标题结构清晰与级别限制：只允许使用三级及后续级别的标题（即只能使用`###`、`####`或`#####`），禁止使用 `#` 和 `##`。用清晰的标题组织结构。主干章节的三级标题编号须与笔记语言一致：**中文笔记**用「一、二、三……」（例如 `### 一、…`、`### 二、…`）；**英文笔记**用「I.、II.、III.……」（例如 `### I. …`、`### II. …`），不要出现中文数字；其他语言用该语言习惯的编号。
    - 不得使用超过两级的缩进和超过两级嵌套的bullet point。
    - 尽可能用完整的段落来组织老师的讲解，适量使用bullet point，不得过度使用bullet point
    - 合理使用加粗、列表、表格、分级标题、段首小标题等形式来组织信息，确保结构清晰。
@@ -122,17 +150,33 @@ class Summarizer:
     def _call_llm(self, client: OpenAI, model: str,
                   title: str, content: str) -> str:
         t0 = time.time()
+        # Force the note's language to match the lecture. An all-Chinese system
+        # prompt otherwise biases even English-taught courses toward Chinese
+        # output; a strong, English-language directive at the top of the user
+        # message reliably anchors the model's output language. Target ~1:4.
+        target = len(content) // 4
+        if _detect_lang(content) == "en":
+            user_content = (
+                "IMPORTANT — LANGUAGE: This lecture is taught in English. Write the "
+                "ENTIRE study note in English — every heading and all body text. Do "
+                "NOT write the notes in Chinese. Use \"I.\", \"II.\", \"III.\" … for the "
+                "top-level section headings (NOT Chinese numerals 一、二、三). If the "
+                "lecture mentions homework, exams, attendance or group sign-ups, put "
+                "them under a heading titled \"[Course Reminders]\" at the very top. "
+                "Keep key foreign/technical terms in their original form.\n\n"
+                f"Below is the transcript of the course \"{title}\" (aim for roughly "
+                f"{target} words of notes). Begin the notes now:\n\n{content}"
+            )
+        else:
+            user_content = (
+                f"以下是课程《{title}》的录音文本，根据长度，你应该输出的字符数大约为"
+                f"{target}字，请开始总结：\n\n{content}"
+            )
         response = client.chat.completions.create(
             model=model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    # 目标约 1:4（给模型一个略偏长的信号；它实际会在此附近）。
-                    # 之前是 1:7，加上没设 max_tokens（DeepSeek 默认~4K token 截断），
-                    # 导致 40000 字的课只输出 ~6000 字，过度精简。现提高到 1:4。
-                    "content": f"以下是课程《{title}》的录音文本，根据长度，你应该输出的字符数大约为{len(content) // 4}字，请开始总结：\n\n{content}",
-                },
+                {"role": "user", "content": user_content},
             ],
             # 显式设足够大的 max_tokens：不设时各家默认会把输出截断在约 4-8K
             # token（≈6000 汉字），正是“输出太短”的主因。长逐字稿（可达 12 万字）

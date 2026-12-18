@@ -36,8 +36,15 @@ function _stashFormulas(mdText) {
     return stash("\\[" + f + "\\]");
   });
 
-  // 3. Stash $...$ (inline math — non-greedy to pair nearest closing $)
-  text = text.replace(/\$([\s\S]+?)\$/g, function (_, f) {
+  // 3. Stash $...$ inline math — CURRENCY-AWARE. The model is told to write
+  //    inline math as $...$, but finance/econ notes also use $ for money
+  //    (US$25 billion, $43.5 billion). A naive $...$ pairs a currency $ with a
+  //    later math/currency $, swallowing whole paragraphs into KaTeX and
+  //    cascade-breaking every $ after it. Pandoc-style rule: a $ opens only when
+  //    the next char is neither whitespace nor a digit (so $25 / $3 can't open),
+  //    closes only when the prev char isn't whitespace and the next isn't a
+  //    digit, and the span stays on one line.
+  text = text.replace(/\$(?![\s\d])((?:[^$\n])*?[^\s$])\$(?!\d)/g, function (_, f) {
     return stash("\\(" + f + "\\)");
   });
 

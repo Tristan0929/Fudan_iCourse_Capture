@@ -67,16 +67,47 @@ function _normalizeMarkdown(mdText) {
   s = s.replace(/^[ \t\u3000\u200b\ufeff]*\\?(#{1,6})[ \t\u3000]*([^\n#])/gm, "$1 $2");
   // 标题前若紧贴正文，自动补一个空行
   s = s.replace(/([^\n])\n(#{1,6} )/g, "$1\n\n$2");
+  // 引用块：行首 `>紧贴正文`（或全角＞）补一个半角空格——CommonMark 需要 "> 文"，
+  // 否则整行当普通文本，引用不生效。保留原有缩进；已空格 / 嵌套 >> 不动。
+  s = s.replace(/^([ \t]*)[>＞][ \t　]*(?=[^\s>])/gm, "$1> ");
   // 还原代码块
   s = s.replace(/@@CODE_BLOCK_(\d+)@@/g, function (_, i) { return blocks[Number(i)]; });
   return s;
+}
+
+// CommonMark emphasis requires the ** / * delimiters to "flank" by whitespace /
+// punctuation rules that routinely FAIL in Chinese: `**词（注）**后文` leaves the
+// ** literal because the closing ** sits between a fullwidth ）and a Han char
+// (the closing delimiter is not "right-flanking"). marked follows CommonMark, so
+// the on-screen view AND the PDF (same renderer) show raw **. Obsidian relaxes
+// this, which is why the copied Markdown reads fine there. We convert emphasis to
+// HTML ourselves with a CJK-lenient rule. Runs AFTER formulas + inline code are
+// stashed, so * inside math or `code` is never touched.
+function _fixCjkEmphasis(text) {
+  var codes = [];
+  // Protect inline code spans (`...`, ``...``) from emphasis conversion.
+  text = text.replace(/(`+)(?:[^`]|(?!\1)`)*?\1/g, function (m) {
+    codes.push(m); return "\u0000C" + (codes.length - 1) + "\u0000";
+  });
+  // ***bold italic*** (do first so the ** / * passes below don't split it).
+  text = text.replace(/\*\*\*(?!\s)([\s\S]*?[^\s])\*\*\*/g, "<strong><em>$1</em></strong>");
+  // **bold** — nearest pair, content may not start/end with whitespace.
+  text = text.replace(/\*\*(?!\s)((?:(?!\*\*)[\s\S])*?[^\s])\*\*/g, "<strong>$1</strong>");
+  // *italic* — leftover single * only; `(?!\s)` + ending `[^\s]` skips list
+  // bullets (`* x`) and spaced multiplication (`a * b`); `(?!\*)` avoids **.
+  text = text.replace(/\*(?!\s)((?:(?!\*)[\s\S])*?[^\s])\*(?!\*)/g, "<em>$1</em>");
+  text = text.replace(/\u0000C(\d+)\u0000/g, function (_, i) { return codes[Number(i)]; });
+  return text;
 }
 
 function _renderMarkdown(mdText, parser = marked) {
   if (!mdText) return "";
   mdText = _normalizeMarkdown(mdText);
   var stashed = _stashFormulas(mdText);
-  var rawHtml = parser.parse(stashed.text, { breaks: true });
+  // Repair CJK-adjacent emphasis AFTER math is stashed (so * inside formulas is
+  // untouched) and BEFORE marked, so bold/italic render in the page and PDF.
+  var repaired = _fixCjkEmphasis(stashed.text);
+  var rawHtml = parser.parse(repaired, { breaks: true });
   var restored = _restoreFormulas(rawHtml, stashed.formulas);
   return DOMPurify.sanitize(restored);
 }

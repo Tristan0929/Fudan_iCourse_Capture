@@ -311,6 +311,7 @@ document.addEventListener("alpine:init", () => {
     exportOptSummary: true, exportOptTranscript: false, exportOptPpt: false,
     exportModeSeparate: true, exportModeCombined: true, exportingZip: false,
     lectureExportOpen: false,
+    batchExportOpen: false, batchExportSelection: {}, batchExporting: false,
     autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
     testApiBusy: false, testApiStatus: "", testApiUrl: "",
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
@@ -644,10 +645,10 @@ document.addEventListener("alpine:init", () => {
       return this.getExportableLectures().filter((lec) => this.exportSelection[lec.sub_id]).length;
     },
     _buildSelectedMarkdown(selected) {
-      var lines = ["# " + (this.currentCourse?.title || "课程摘要"), ""];
+      var lines = ["# " + this._courseLabel(), ""];
       for (var i = 0; i < selected.length; i++) {
         var lec = selected[i];
-        lines.push("## " + (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : ""));
+        lines.push("## " + this._lectureDateLabel(lec));
         lines.push("");
         if (lec.summary) {
           lines.push(this._mathToDollar(lec.summary));
@@ -672,7 +673,7 @@ document.addEventListener("alpine:init", () => {
       var url = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = url;
-      a.download = (this.currentCourse?.title || "course") + ".md";
+      a.download = this._safeName(this._courseLabel()) + ".md";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -685,11 +686,26 @@ document.addEventListener("alpine:init", () => {
       return String(s || "").replace(/[\/\\:*?"<>|\n\r\t]+/g, "_")
         .replace(/\s+/g, " ").trim().slice(0, 120) || "untitled";
     },
+    // ── Unified export labelling ─────────────────────────────────────────
+    // A course is always named "课程名 - 教授" (falls back to the title alone
+    // when no teacher). A lecture is named by its class date alone — no
+    // "第 x-y 节", and no duplicated date — falling back to sub_title / sub_id
+    // only when the date is missing. Every export path (md / clipboard / zip /
+    // pdf) routes its headings and file names through these two helpers.
+    _courseLabel(course) {
+      var c = course || this.currentCourse || {};
+      var title = String(c.title || "课程摘要").trim();
+      var teacher = String(c.teacher || "").trim();
+      return teacher ? (title + " - " + teacher) : title;
+    },
+    _lectureDateLabel(lec) {
+      return String((lec && (lec.date || lec.sub_title || lec.sub_id)) || "Untitled");
+    },
     _lectureBase(lec) {
-      return this._safeName((lec.date ? lec.date + "_" : "") + (lec.sub_title || lec.sub_id));
+      return this._safeName(this._lectureDateLabel(lec));
     },
     _lectureHeading(lec) {
-      return (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
+      return this._lectureDateLabel(lec);
     },
     // LaTeX delimiter conversion for Markdown that LEAVES the app. The in-app
     // web/PDF renderer understands \[ \] (display) and \( \) (inline) — see
@@ -705,7 +721,10 @@ document.addEventListener("alpine:init", () => {
     _summaryMdFor(lec) {
       var sm = this._summaryTextFor(lec);
       if (!sm || !sm.trim()) return null;
-      return "# " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
+      // Level-2 date heading: a per-lecture file carries no course H1, so when
+      // the combined 00_ file prepends "# 课程 - 教授" the dates sit under it as
+      // H2, and a standalone 01_ note nests cleanly when pasted into Obsidian.
+      return "## " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
     },
     _transcriptTxtFor(lec) {
       var full = ICS.db.getLecture(lec.sub_id);
@@ -747,7 +766,7 @@ document.addEventListener("alpine:init", () => {
 
       this.exportingZip = true;
       try {
-        var courseTitle = this.currentCourse?.title || "course";
+        var courseLabel = this._courseLabel();
         var zip = new JSZip();
         var totalFiles = 0;
         for (var t = 0; t < types.length; t++) {
@@ -766,8 +785,8 @@ document.addEventListener("alpine:init", () => {
           }
           if (this.exportModeCombined && combinedParts.length) {
             var sep = ty.ext === ".md" ? "\n\n---\n\n" : "\n\n\n";
-            var header = (ty.ext === ".md" ? "# " : "") + courseTitle + " · " + ty.dir + "（合订）\n\n";
-            folder.file("00_合订_" + ty.dir + ty.ext, header + combinedParts.join(sep) + "\n");
+            var header = (ty.ext === ".md" ? "# " : "") + courseLabel + "\n\n";
+            folder.file("00_" + this._safeName(courseLabel) + ty.ext, header + combinedParts.join(sep) + "\n");
             totalFiles++;
           }
         }
@@ -779,7 +798,7 @@ document.addEventListener("alpine:init", () => {
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
         a.href = url;
-        a.download = this._safeName(courseTitle) + "_导出.zip";
+        a.download = this._safeName(courseLabel) + "_导出.zip";
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -790,6 +809,89 @@ document.addEventListener("alpine:init", () => {
         this._toast("打包失败：" + (e?.message || e), "error");
       } finally {
         this.exportingZip = false;
+      }
+    },
+
+    // ── Multi-course batch export (Courses page) ─────────────────────────
+    // ZIP only — whole courses, summaries only, no lecture picking, no PDF /
+    // clipboard. Each course becomes a folder "课程 - 教授/" holding 00_<课程>.md
+    // (combined, H1 course + H2 dates) and 01_<日期>.md … (per-lecture, H2 date).
+    get batchExportCourses() {
+      return (this.visibleCourses || []).filter(function (c) { return (c.summary_count || 0) > 0; });
+    },
+    openBatchExport() {
+      var list = this.batchExportCourses;
+      if (!list.length) { this._toast("暂无带摘要的课程可导出", "error"); return; }
+      this.batchExportSelection = {};
+      list.forEach((c) => { this.batchExportSelection[c.course_id] = true; });
+      this.batchExportOpen = true;
+    },
+    closeBatchExport() {
+      if (this.batchExporting) return;
+      this.batchExportOpen = false;
+    },
+    isBatchCourseSelected(id) { return !!this.batchExportSelection[id]; },
+    toggleBatchCourse(id, checked) { this.batchExportSelection[id] = !!checked; },
+    batchSelectedCount() {
+      return this.batchExportCourses.filter((c) => this.batchExportSelection[c.course_id]).length;
+    },
+    isBatchAllSelected() {
+      var list = this.batchExportCourses;
+      return list.length > 0 && list.every((c) => this.batchExportSelection[c.course_id]);
+    },
+    setBatchAll(checked) {
+      this.batchExportCourses.forEach((c) => { this.batchExportSelection[c.course_id] = !!checked; });
+    },
+    async batchCourseExport() {
+      if (this.batchExporting) return;
+      if (typeof JSZip === "undefined") { this._toast("打包库未加载，请刷新页面后重试", "error"); return; }
+      var courses = this.batchExportCourses.filter(
+        function (c) { return this.batchExportSelection[c.course_id]; }, this
+      );
+      if (!courses.length) { this._toast("请至少选择一门课程", "error"); return; }
+
+      this.batchExporting = true;
+      try {
+        var zip = new JSZip();
+        var courseCount = 0, lectureCount = 0;
+        for (var ci = 0; ci < courses.length; ci++) {
+          var c = courses[ci];
+          var label = this._courseLabel(c);
+          var lecs = (ICS.db.getLectures(c.course_id) || []).filter(
+            function (l) { return l && l.summary && String(l.summary).trim(); }
+          );
+          if (!lecs.length) continue;
+          var folder = zip.folder(this._safeName(label));
+          var combinedParts = [];
+          for (var i = 0; i < lecs.length; i++) {
+            var md = this._summaryMdFor(lecs[i]);     // "## 日期\n\n…"
+            if (!md) continue;
+            folder.file(String(i + 1).padStart(2, "0") + "_" + this._lectureBase(lecs[i]) + ".md", md);
+            combinedParts.push(md.trim());
+            lectureCount++;
+          }
+          if (combinedParts.length) {
+            folder.file("00_" + this._safeName(label) + ".md",
+              "# " + label + "\n\n" + combinedParts.join("\n\n---\n\n") + "\n");
+          }
+          courseCount++;
+        }
+        if (!lectureCount) { this._toast("所选课程暂无可导出的摘要", "error"); return; }
+        var blob = await zip.generateAsync({ type: "blob" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = "iCourse_课程导出_" + courseCount + "门.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        this._toast("已打包 " + courseCount + " 门课 · " + lectureCount + " 节摘要", "success");
+        this.batchExportOpen = false;
+      } catch (e) {
+        this._toast("打包失败：" + (e?.message || e), "error");
+      } finally {
+        this.batchExporting = false;
       }
     },
 
@@ -1018,7 +1120,7 @@ document.addEventListener("alpine:init", () => {
         });
       };
 
-      var courseTitle = this.currentCourse?.title || "课程摘要";
+      var courseTitle = this._courseLabel();
       var pattern = this.pdfPattern || "dots";
       var isLandscape = this.pdfOrient === "landscape";
       // Notes column = fraction of printable width (A4 minus @page margins):
@@ -1098,13 +1200,12 @@ document.addEventListener("alpine:init", () => {
         enhanceNoticeCard(bodyEl);
 
         var tocHtml = buildTocHtml(bodyEl, "sec" + idx);
-        var seqLabel = isMulti ? ("第 " + (idx + 1) + " / " + selected.length + " 讲  ·  ") : "";
-        var dateLabel = lec.date ? ("上课日期：" + lec.date) : "";
+        var metaLabel = isMulti ? ("第 " + (idx + 1) + " / " + selected.length + " 讲") : "";
         return '<section class="print-lesson" id="lec-' + idx + '">' +
           '<div class="print-header">' +
             '<div class="print-course-tag">' + esc(courseTitle) + '</div>' +
-            '<h1 class="print-title">' + esc(lec.sub_title || "Untitled") + '</h1>' +
-            '<div class="print-meta">' + esc(seqLabel + dateLabel) + '</div>' +
+            '<h1 class="print-title">' + esc(self._lectureDateLabel(lec)) + '</h1>' +
+            '<div class="print-meta">' + esc(metaLabel) + '</div>' +
           '</div>' +
           tocHtml +
           bodyEl.outerHTML +
@@ -1116,7 +1217,7 @@ document.addEventListener("alpine:init", () => {
       var masterToc = "";
       if (isMulti) {
         var mtItems = selected.map(function (lec, idx) {
-          var t = (lec.date ? lec.date + "  " : "") + (lec.sub_title || ("第 " + (idx + 1) + " 讲"));
+          var t = self._lectureDateLabel(lec) || ("第 " + (idx + 1) + " 讲");
           return '<li><a href="#lec-' + idx + '">' + esc(t) + "</a></li>";
         }).join("");
         masterToc = '<div class="print-toc master-toc"><div class="print-toc-title">目录 · 共 ' +
@@ -1215,12 +1316,12 @@ document.addEventListener("alpine:init", () => {
         return;
       }
       var lines = [
-        "# " + (this.currentCourse?.title || "课程摘要"),
+        "# " + this._courseLabel(),
         "",
       ];
       for (var i = 0; i < selected.length; i++) {
         var lec = selected[i];
-        lines.push("## " + (lec.sub_title || "Untitled") + "（" + (lec.date || "") + "）");
+        lines.push("## " + this._lectureDateLabel(lec));
         lines.push("");
         var sm = this._summaryTextFor(lec);
         if (sm && sm.trim()) {
@@ -1248,9 +1349,9 @@ document.addEventListener("alpine:init", () => {
       if (!lec) return;
       var sm = this._summaryTextFor(lec);
       if (!sm || !sm.trim()) { this._toast("本节暂无摘要可复制", "error"); return; }
-      // Copy uses a level-2 heading so it nests under an existing note's own
-      // title when pasted (into Obsidian etc.). Standalone file exports
-      // (_summaryMdFor for the zip) keep the level-1 heading.
+      // A per-lecture export (from inside a course) carries no course H1 —
+      // just the date as a level-2 heading, so it nests under an existing
+      // note's title when pasted into Obsidian.
       var md = "## " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
       try {
         await navigator.clipboard.writeText(md);

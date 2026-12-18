@@ -338,6 +338,14 @@
       <p class="text-sm">Make sure the workflow has run at least once.</p>
     </div>
 
+    <!-- Toolbar: multi-course export -->
+    <div x-show="courses.length > 0" class="flex justify-end mb-3">
+      <button @click="openBatchExport()"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 hover:border-blue-300 transition-colors">
+        <span>⬇</span><span>批量导出</span>
+      </button>
+    </div>
+
     <!-- Course cards -->
     <div class="space-y-3">
       <template x-for="c in visibleCourses" :key="c.course_id">
@@ -1482,6 +1490,60 @@
         <span x-text="exportingZip ? '打包中…' : '打包下载 ZIP'"></span>
       </button>
 
+    </div>
+  </div>
+</div>
+
+<!-- ── MULTI-COURSE BATCH EXPORT DIALOG (Courses page) ── -->
+<div x-show="batchExportOpen" x-transition.opacity
+     class="fixed inset-0 z-50 bg-black/40 flex items-end md:items-center justify-center p-3"
+     @click.self="closeBatchExport()">
+  <div class="w-full max-w-lg bg-white rounded-xl shadow-xl max-h-[85vh] flex flex-col">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-gray-200">
+      <h3 class="font-semibold text-gray-800">批量导出课程</h3>
+      <button @click="closeBatchExport()" :disabled="batchExporting" class="text-gray-400 hover:text-gray-600 text-sm disabled:opacity-50">关闭</button>
+    </div>
+
+    <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+      <label class="inline-flex items-center gap-2 text-sm text-gray-700">
+        <input type="checkbox" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400"
+               :checked="isBatchAllSelected()"
+               @change="setBatchAll($event.target.checked)">
+        <span>全选</span>
+      </label>
+      <span class="text-xs text-gray-500" x-text="'已选 ' + batchSelectedCount() + ' / ' + batchExportCourses.length + ' 门'"></span>
+    </div>
+
+    <div class="overflow-y-auto px-4 py-3 space-y-2">
+      <template x-for="c in batchExportCourses" :key="c.course_id">
+        <label class="flex items-center gap-3 p-3 border border-gray-100 rounded-lg hover:bg-gray-50 cursor-pointer">
+          <input type="checkbox" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400"
+                 :checked="isBatchCourseSelected(c.course_id)"
+                 @change="toggleBatchCourse(c.course_id, $event.target.checked)">
+          <div class="min-w-0 flex-1">
+            <p class="text-sm font-medium text-gray-800 truncate" x-text="c.title"></p>
+            <p class="text-xs text-gray-500 mt-0.5 truncate" x-text="(c.teacher || '—') + ' · ' + (c.summary_count || 0) + ' 篇摘要'"></p>
+          </div>
+        </label>
+      </template>
+      <p x-show="batchExportCourses.length === 0" class="text-sm text-gray-500 text-center py-8">
+        暂无带摘要的课程可导出。
+      </p>
+    </div>
+
+    <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed">
+      <p>每门课打包成一个文件夹「课程名 - 教授」，内含 <strong>00_课程名 - 教授.md</strong>（合订）与 <strong>01_日期.md、02_日期.md…</strong>（每节一份，仅摘要）。整门课全部导出，不支持选择部分课时 / PDF / 复制。</p>
+    </div>
+
+    <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">
+      <button @click="closeBatchExport()" :disabled="batchExporting"
+              class="px-4 py-2 text-sm rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-50">
+        取消
+      </button>
+      <button @click="batchCourseExport()" :disabled="batchExporting"
+              class="px-4 py-2 text-sm rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50">
+        <span x-text="batchExporting ? '打包中…' : '打包下载 ZIP'"></span>
+      </button>
     </div>
   </div>
 </div>

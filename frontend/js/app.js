@@ -1194,7 +1194,10 @@ document.addEventListener("alpine:init", () => {
       if (!lec) return;
       var sm = this._summaryTextFor(lec);
       if (!sm || !sm.trim()) { this._toast("本节暂无摘要可复制", "error"); return; }
-      var md = "# " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
+      // Copy uses a level-2 heading so it nests under an existing note's own
+      // title when pasted (into Obsidian etc.). Standalone file exports
+      // (_summaryMdFor for the zip) keep the level-1 heading.
+      var md = "## " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
       try {
         await navigator.clipboard.writeText(md);
         this._toast("已复制本节 Markdown（公式已转为 Obsidian 格式）", "success");

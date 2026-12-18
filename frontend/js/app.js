@@ -1186,15 +1186,8 @@ document.addEventListener("alpine:init", () => {
         '.print-toc-list a,.master-toc-list a{color:inherit;text-decoration:none;}' +
         '.master-toc-list{margin:0;padding-left:20px;line-height:1.9;color:#334155;font-size:10pt;}' +
         '.master-toc-list li{margin:2px 0;}' +
-        // Screen-only preview toolbar; hidden in the actual print/PDF.
-        '#pdf-bar{position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e3a8a;color:#fff;padding:9px 18px;display:flex;align-items:center;gap:14px;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.25);}' +
-        '#pdf-bar button{background:#fff;color:#1e3a8a;border:none;padding:7px 16px;border-radius:7px;font-weight:700;cursor:pointer;font-size:14px;}' +
-        '#pdf-bar .hint{opacity:0.92;font-size:12px;line-height:1.4;}' +
-        '@media print{#pdf-bar{display:none !important;}}' +
-        '@media screen{body{padding:60px 32px 24px;background:#f3f4f6;} #print-container{background:#fff;max-width:900px;margin:0 auto;padding:28px 36px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} #print-margin-overlay.active{display:none;}}' +
+        '@media screen{body{padding:24px 32px;background:#f3f4f6;} #print-container{background:#fff;max-width:900px;margin:0 auto;padding:28px 36px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} #print-margin-overlay.active{display:none;}}' +
         '</style></head><body>' +
-        '<div id="pdf-bar"><button onclick="window.print()">⬇ 下载 / 打印为 PDF</button>' +
-          '<span class="hint">这是预览。点按钮后，在打印框的「目标 / 打印机」里选「另存为 PDF」即可下载。目录可点击跳转。</span></div>' +
         '<div id="print-margin-overlay" class="' + overlayClass + '"><div class="margin-label">NOTES / 课本补充</div></div>' +
         '<div id="print-container">' + masterToc + sectionsHtml + '</div>' +
         '<script>window.addEventListener("load",function(){' +
@@ -1202,8 +1195,9 @@ document.addEventListener("alpine:init", () => {
         // _stashFormulas), so the print window MUST match those delimiters —
         // not just $$ / $ — or every formula stays literal in the PDF.
         'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\\\[",right:"\\\\]",display:true},{left:"\\\\(",right:"\\\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false});}catch(e){}}' +
-        // No auto-print: the window is a PREVIEW; the user reviews, then clicks
-        // the toolbar button to open the print/Save-as-PDF dialog themselves.
+        // Open the browser print dialog (its own preview reflects the chosen
+        // font size / line height / column split); the user picks "Save as PDF".
+        'setTimeout(function(){window.print();},350);' +
         '});</script></body></html>'
       );
       printWin.document.close();

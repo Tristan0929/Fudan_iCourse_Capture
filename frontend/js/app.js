@@ -871,9 +871,11 @@ document.addEventListener("alpine:init", () => {
             // Same position-based prefix across types so 摘要/逐字稿/PPT files of
             // one lecture share the NN (01_日期.md ↔ 逐字稿/01_日期.txt).
             var nn = String(i + 1).padStart(2, "0") + "_" + this._lectureBase(lec);
+            // Each content type gets its own subfolder (摘要/逐字稿/PPT识别) so the
+            // layout is uniform — same as the single-course ZIP.
             if (wantSum) {
               var md = this._summaryMdFor(lec);           // "## 日期\n\n…", null if none
-              if (md) { folder.file(nn + ".md", md); sumParts.push(md.trim()); fileCount++; usedCourse = true; }
+              if (md) { folder.folder("摘要").file(nn + ".md", md); sumParts.push(md.trim()); fileCount++; usedCourse = true; }
             }
             if (wantTx) {
               var tx = this._transcriptTxtFor(lec);
@@ -884,10 +886,10 @@ document.addEventListener("alpine:init", () => {
               if (ppt) { folder.folder("PPT识别").file(nn + ".txt", ppt); fileCount++; usedCourse = true; }
             }
           }
-          // Summary gets a combined 00_ file at the course-folder root (H1 course
-          // + H2 dates); 逐字稿/PPT stay per-lecture inside their subfolders.
+          // Summary also gets a combined 00_ file, inside the same 摘要/ subfolder
+          // (H1 课程-教授 + H2 dates).
           if (wantSum && sumParts.length) {
-            folder.file("00_" + this._safeName(label) + ".md",
+            folder.folder("摘要").file("00_" + this._safeName(label) + ".md",
               "# " + label + "\n\n" + sumParts.join("\n\n---\n\n") + "\n");
             fileCount++;
           }

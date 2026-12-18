@@ -309,6 +309,7 @@ document.addEventListener("alpine:init", () => {
     exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots",
     exportOptSummary: true, exportOptTranscript: false, exportOptPpt: false,
     exportModeSeparate: true, exportModeCombined: true, exportingZip: false,
+    lectureExportOpen: false,
     autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
     testApiBusy: false, testApiStatus: "", testApiUrl: "",
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
@@ -647,7 +648,7 @@ document.addEventListener("alpine:init", () => {
         lines.push("## " + (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : ""));
         lines.push("");
         if (lec.summary) {
-          lines.push(lec.summary);
+          lines.push(this._mathToDollar(lec.summary));
           lines.push("");
         }
         lines.push("---");
@@ -688,10 +689,21 @@ document.addEventListener("alpine:init", () => {
     _lectureHeading(lec) {
       return (lec.sub_title || "Untitled") + (lec.date ? "（" + lec.date + "）" : "");
     },
+    // LaTeX delimiter conversion for Markdown that LEAVES the app. The in-app
+    // web/PDF renderer understands \[ \] (display) and \( \) (inline) — see
+    // render.js — but Obsidian and most Markdown editors only render $$ $$ / $ $.
+    // Convert on copy/export so pasted notes render; $$ $$ is left untouched, and
+    // the on-screen rendering keeps using \[ \] unchanged.
+    _mathToDollar(md) {
+      if (!md) return md;
+      return String(md)
+        .replace(/\\\[\s*([\s\S]*?)\s*\\\]/g, function (_m, inner) { return "$$" + inner + "$$"; })
+        .replace(/\\\(\s*([\s\S]*?)\s*\\\)/g, function (_m, inner) { return "$" + inner + "$"; });
+    },
     _summaryMdFor(lec) {
       var sm = this._summaryTextFor(lec);
       if (!sm || !sm.trim()) return null;
-      return "# " + this._lectureHeading(lec) + "\n\n" + sm.trim() + "\n";
+      return "# " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
     },
     _transcriptTxtFor(lec) {
       var full = ICS.db.getLecture(lec.sub_id);
@@ -961,11 +973,15 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
-    async exportSelectedToPdf() {
+    async exportSelectedToPdf(lecturesOverride) {
       var self = this;
-      var selected = this.getExportableLectures().filter(
-        function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
-      );
+      // lecturesOverride lets the per-lecture export reuse this whole print
+      // pipeline for a single lecture; without it, use the dialog's selection.
+      var selected = Array.isArray(lecturesOverride)
+        ? lecturesOverride.filter(function (lec) { return lec && lec.summary && lec.summary.trim(); })
+        : this.getExportableLectures().filter(
+            function (lec) { return this.exportSelection[lec.sub_id] && lec.summary && lec.summary.trim(); }, this
+          );
       if (!selected.length) {
         this._toast("请至少选择一节课程", "error");
         return;
@@ -1154,7 +1170,7 @@ document.addEventListener("alpine:init", () => {
         lines.push("");
         var sm = this._summaryTextFor(lec);
         if (sm && sm.trim()) {
-          lines.push(sm.trim());
+          lines.push(this._mathToDollar(sm.trim()));
           lines.push("");
         }
         lines.push("---");
@@ -1168,6 +1184,62 @@ document.addEventListener("alpine:init", () => {
         );
       } catch (e) {
         this._toast("复制失败：" + (e?.message || "unknown"), "error");
+      }
+    },
+
+    // ── Per-lecture export (detail view): act on currentLecture alone ─────
+    async copyLectureMarkdown() {
+      this.lectureExportOpen = false;
+      var lec = this.currentLecture;
+      if (!lec) return;
+      var sm = this._summaryTextFor(lec);
+      if (!sm || !sm.trim()) { this._toast("本节暂无摘要可复制", "error"); return; }
+      var md = "# " + this._lectureHeading(lec) + "\n\n" + this._mathToDollar(sm.trim()) + "\n";
+      try {
+        await navigator.clipboard.writeText(md);
+        this._toast("已复制本节 Markdown（公式已转为 Obsidian 格式）", "success");
+      } catch (e) {
+        this._toast("复制失败：" + (e?.message || "unknown"), "error");
+      }
+    },
+    async exportLecturePdf() {
+      this.lectureExportOpen = false;
+      var lec = this.currentLecture;
+      if (!lec) return;
+      if (!lec.summary || !lec.summary.trim()) { this._toast("本节暂无摘要，无法导出 PDF", "error"); return; }
+      await this.exportSelectedToPdf([lec]);
+    },
+    async exportLectureZip() {
+      this.lectureExportOpen = false;
+      var lec = this.currentLecture;
+      if (!lec) return;
+      if (typeof JSZip === "undefined") { this._toast("打包库未加载，请刷新页面后重试", "error"); return; }
+      this.exportingZip = true;
+      try {
+        var zip = new JSZip();
+        var base = this._lectureBase(lec);
+        var n = 0;
+        var md = this._summaryMdFor(lec);          // summary (.md, Obsidian-friendly)
+        if (md) { zip.file("摘要_" + base + ".md", md); n++; }
+        var tx = this._transcriptTxtFor(lec);      // transcript (.txt)
+        if (tx) { zip.file("逐字稿_" + base + ".txt", tx); n++; }
+        var ppt = this._pptTxtFor(lec);            // PPT OCR (.txt)
+        if (ppt) { zip.file("PPT识别_" + base + ".txt", ppt); n++; }
+        if (!n) { this._toast("本节没有可导出的内容", "error"); return; }
+        var blob = await zip.generateAsync({ type: "blob" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url;
+        a.download = base + "_导出.zip";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        this._toast("已打包下载本节内容（" + n + " 个文件）", "success");
+      } catch (e) {
+        this._toast("打包失败：" + (e?.message || e), "error");
+      } finally {
+        this.exportingZip = false;
       }
     },
 

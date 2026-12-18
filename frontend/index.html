@@ -138,6 +138,22 @@
             class="text-sm bg-white text-amber-600 border border-amber-300 px-3 py-1.5 rounded-lg hover:bg-amber-50 disabled:opacity-50">
       移到垃圾桶
     </button>
+    <!-- Export (detail view): act on this single lecture -->
+    <div x-show="view === 'detail' && currentLecture" class="relative">
+      <button @click="lectureExportOpen = !lectureExportOpen" type="button"
+              class="text-sm bg-blue-500 text-white px-3 py-1.5 rounded-lg hover:bg-blue-600">
+        导出
+      </button>
+      <div x-show="lectureExportOpen" x-cloak @click.outside="lectureExportOpen = false"
+           class="absolute right-0 mt-1 w-56 bg-white border border-gray-200 rounded-lg shadow-lg py-1 z-40 text-sm text-gray-700">
+        <button @click="copyLectureMarkdown()" type="button"
+                class="block w-full text-left px-3 py-2 hover:bg-gray-50">复制 Markdown（Obsidian 公式）</button>
+        <button @click="exportLecturePdf()" type="button"
+                class="block w-full text-left px-3 py-2 hover:bg-gray-50">导出 PDF（本节）</button>
+        <button @click="exportLectureZip()" :disabled="exportingZip" type="button"
+                class="block w-full text-left px-3 py-2 hover:bg-gray-50 disabled:opacity-50">导出 ZIP（摘要 / 逐字稿 / PPT）</button>
+      </div>
+    </div>
     <!-- View toggle (detail view, desktop): cycle summary → transcript → PPT -->
     <button x-show="view === 'detail' && currentLecture"
             @click="cycleDetailView()"

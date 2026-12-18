@@ -1409,20 +1409,53 @@
       </div>
     </div>
 
-    <div class="px-4 py-2.5 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center gap-3 text-xs text-gray-700">
-      <span class="font-medium text-gray-600">PDF 排版设置：</span>
-      <select x-model="pdfLayout"
-              class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
-        <option value="portrait-73">A4 竖版 7:3 手写栏（推荐）</option>
-        <option value="landscape-6535">A4 横版 6.5:3.5（平板手写）</option>
-        <option value="none">A4 竖版（无手写栏）</option>
-      </select>
-      <select x-model="pdfPattern" x-show="pdfLayout !== 'none'"
-              class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
-        <option value="dots">浅色点阵</option>
-        <option value="lines">浅色横线</option>
-        <option value="blank">纯白留白</option>
-      </select>
+    <div class="px-4 py-2.5 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-gray-700">
+      <span class="font-medium text-gray-600 w-full sm:w-auto">PDF 排版设置：</span>
+      <label class="inline-flex items-center gap-1">版面
+        <select x-model="pdfOrient" @change="_savePdfPrefs()"
+                class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+          <option value="portrait">A4 竖版</option>
+          <option value="landscape">A4 横版（平板手写）</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-1">手写栏
+        <select x-model="pdfSplit" @change="_savePdfPrefs()"
+                class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+          <option value="none">无（满版）</option>
+          <option value="8:2">8 : 2（窄）</option>
+          <option value="7.5:2.5">7.5 : 2.5</option>
+          <option value="7:3">7 : 3</option>
+          <option value="6.5:3.5">6.5 : 3.5（宽）</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-1">字号
+        <select x-model.number="pdfFontSize" @change="_savePdfPrefs()"
+                class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+          <option :value="10.5">10.5（五号）</option>
+          <option :value="11">11</option>
+          <option :value="12">12（小四）</option>
+          <option :value="13">13</option>
+          <option :value="14">14（四号）</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-1">行距
+        <select x-model.number="pdfLineHeight" @change="_savePdfPrefs()"
+                class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+          <option :value="1">1.0</option>
+          <option :value="1.25">1.25</option>
+          <option :value="1.5">1.5</option>
+          <option :value="1.6">1.6</option>
+          <option :value="1.8">1.8</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-1" x-show="pdfSplit !== 'none'">底纹
+        <select x-model="pdfPattern" @change="_savePdfPrefs()"
+                class="px-2 py-1 border border-gray-300 rounded bg-white text-gray-700 focus:outline-none focus:border-blue-400">
+          <option value="dots">浅色点阵</option>
+          <option value="lines">浅色横线</option>
+          <option value="blank">纯白留白</option>
+        </select>
+      </label>
     </div>
 
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed space-y-1">

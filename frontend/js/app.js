@@ -306,7 +306,8 @@ document.addEventListener("alpine:init", () => {
     setup: { token: "", stuid: "", uispsw: "" },
     setupError: "", setupTesting: false,
     settingsForm: {}, showSecrets: {},
-    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfLayout: "portrait-73", pdfPattern: "dots",
+    exportDialogOpen: false, exportSelection: {}, exportingPdf: false, pdfPattern: "dots",
+    pdfOrient: "portrait", pdfSplit: "7:3", pdfFontSize: 10.5, pdfLineHeight: 1.5,
     exportOptSummary: true, exportOptTranscript: false, exportOptPpt: false,
     exportModeSeparate: true, exportModeCombined: true, exportingZip: false,
     lectureExportOpen: false,
@@ -355,6 +356,7 @@ document.addEventListener("alpine:init", () => {
 
     async init() {
       this._loadAgent();
+      this._loadPdfPrefs();
       const detected = ICS.github.detectRepo();
       const s = _loadSettings();
       this.repoOwner = s.owner || (detected?.owner ?? "");
@@ -973,6 +975,30 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    // PDF layout prefs persist in localStorage so they're remembered per device.
+    _PDF_PREFS_KEY: "ics_pdf_prefs",
+    // Notes-column width as a fraction of the printable content width.
+    _PDF_SPLIT_FRACTIONS: { "none": 0, "8:2": 0.2, "7.5:2.5": 0.25, "7:3": 0.3, "6.5:3.5": 0.35 },
+    _PDF_FONT_SIZES: [10.5, 11, 12, 13, 14],
+    _PDF_LINE_HEIGHTS: [1, 1.25, 1.5, 1.6, 1.8],
+    _loadPdfPrefs() {
+      try {
+        var p = JSON.parse(localStorage.getItem(this._PDF_PREFS_KEY) || "{}") || {};
+        if (p.orient === "portrait" || p.orient === "landscape") this.pdfOrient = p.orient;
+        if (this._PDF_SPLIT_FRACTIONS[p.split] !== undefined) this.pdfSplit = p.split;
+        if (["dots", "lines", "blank"].indexOf(p.pattern) !== -1) this.pdfPattern = p.pattern;
+        if (this._PDF_FONT_SIZES.indexOf(Number(p.fontSize)) !== -1) this.pdfFontSize = Number(p.fontSize);
+        if (this._PDF_LINE_HEIGHTS.indexOf(Number(p.lineHeight)) !== -1) this.pdfLineHeight = Number(p.lineHeight);
+      } catch (e) { /* defaults stand */ }
+    },
+    _savePdfPrefs() {
+      try {
+        localStorage.setItem(this._PDF_PREFS_KEY, JSON.stringify({
+          orient: this.pdfOrient, split: this.pdfSplit, pattern: this.pdfPattern,
+          fontSize: this.pdfFontSize, lineHeight: this.pdfLineHeight,
+        }));
+      } catch (e) { /* non-fatal */ }
+    },
     async exportSelectedToPdf(lecturesOverride) {
       var self = this;
       // lecturesOverride lets the per-lecture export reuse this whole print
@@ -993,9 +1019,18 @@ document.addEventListener("alpine:init", () => {
       };
 
       var courseTitle = this.currentCourse?.title || "课程摘要";
-      var layout = this.pdfLayout || "portrait-73";
       var pattern = this.pdfPattern || "dots";
-      var isLandscape = layout === "landscape-6535";
+      var isLandscape = this.pdfOrient === "landscape";
+      // Notes column = fraction of printable width (A4 minus @page margins):
+      // portrait 210-16-14=180mm, landscape 297-16-14=267mm.
+      var splitFrac = this._PDF_SPLIT_FRACTIONS[this.pdfSplit];
+      if (splitFrac === undefined) splitFrac = 0.3;
+      var hasNotes = splitFrac > 0;
+      var contentW = isLandscape ? 267 : 180;
+      var notesW = Math.round(contentW * splitFrac);          // #print-container padding-right
+      var overlayW = Math.max(0, notesW - 5);                 // overlay a touch narrower than the gap
+      var bodyFs = Number(this.pdfFontSize) || 10.5;          // pt
+      var bodyLh = Number(this.pdfLineHeight) || 1.5;
       var isMulti = selected.length > 1;
       var docTitle = isMulti
         ? (courseTitle + "_期末合订笔记")
@@ -1075,7 +1110,7 @@ document.addEventListener("alpine:init", () => {
       var katexTags = Array.from(document.querySelectorAll('link[href*="katex"], script[src*="katex"]'))
         .map(function (el) { return el.outerHTML; }).join("\n");
 
-      var overlayClass = layout === "none" ? "" : ("active layout-" + layout + " pattern-" + pattern);
+      var overlayClass = hasNotes ? ("active pattern-" + pattern) : "";
       var pageCss = "@page { size: A4 " + (isLandscape ? "landscape" : "portrait") + "; " +
         "margin: " + (isLandscape ? "14mm 14mm 14mm 16mm" : "16mm 14mm 16mm 16mm") + "; " +
         '@bottom-center { content: counter(page) " / " counter(pages); font-size: 8.5pt; color: #64748b; } }';
@@ -1094,18 +1129,13 @@ document.addEventListener("alpine:init", () => {
         pageCss +
         '*{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;}' +
         'body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:#111827;background:#fff;}' +
-        '#print-container{box-sizing:border-box;width:100%;}' +
+        '#print-container{box-sizing:border-box;width:100%;' + (hasNotes ? ('padding-right:' + notesW + 'mm;') : '') + '}' +
         '#print-margin-overlay{display:none;}' +
-        '#print-margin-overlay.active{display:block;position:fixed;top:0;right:0;bottom:0;border-left:1px dashed #cbd5e1;padding-left:3mm;box-sizing:border-box;pointer-events:none;}' +
+        '#print-margin-overlay.active{display:block;position:fixed;top:0;right:0;bottom:0;width:' + overlayW + 'mm;border-left:1px dashed #cbd5e1;padding-left:3mm;box-sizing:border-box;pointer-events:none;}' +
         '#print-margin-overlay .margin-label{font-size:7.5pt;color:#94a3b8;letter-spacing:0.8px;padding-top:0.5mm;font-weight:600;}' +
         '#print-margin-overlay.pattern-dots{background-image:radial-gradient(#cbd5e1 0.75px,transparent 0.75px);background-size:5mm 5mm;background-position:2mm 6mm;}' +
         '#print-margin-overlay.pattern-lines{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent 6.8mm,#e2e8f0 6.8mm,#e2e8f0 7mm);background-position:0 7mm;}' +
         '#print-margin-overlay.pattern-blank{background:#ffffff;}' +
-        '#print-container.layout-portrait-73{padding-right:58mm;}' +
-        '#print-margin-overlay.layout-portrait-73{width:53mm;}' +
-        '#print-container.layout-landscape-6535{padding-right:97mm;}' +
-        '#print-margin-overlay.layout-landscape-6535{width:91mm;}' +
-        '#print-container.layout-none{padding-right:0;}' +
         '.print-lesson{break-before:page;page-break-before:always;}' +
         '.print-lesson:first-child{break-before:auto;page-break-before:auto;}' +
         '.print-header{border-bottom:2px solid #1e3a8a;padding-bottom:8px;margin-bottom:14px;}' +
@@ -1120,19 +1150,19 @@ document.addEventListener("alpine:init", () => {
         '.notice-card{background:#fffbeb !important;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;padding:12px 16px;margin:0 0 18px 0;break-inside:avoid;page-break-inside:avoid;}' +
         '.notice-card h2,.notice-card h3,.notice-card h4{color:#b45309 !important;border-bottom:none !important;margin:0 0 6px 0 !important;padding-bottom:0 !important;font-size:10.5pt !important;}' +
         '.notice-card p:last-child,.notice-card ul:last-child{margin-bottom:0;}' +
-        '.markdown-body{font-size:9.8pt;line-height:1.65;color:#111827;}' +
-        '.markdown-body h2,.markdown-body h3{font-size:12pt;color:#111827;margin:16px 0 6px;padding-bottom:3px;border-bottom:1.5px solid #e5e7eb;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body{font-size:' + bodyFs + 'pt;line-height:' + bodyLh + ';color:#111827;}' +
+        '.markdown-body h2,.markdown-body h3{font-size:1.22em;color:#111827;margin:16px 0 6px;padding-bottom:3px;border-bottom:1.5px solid #e5e7eb;break-after:avoid;page-break-after:avoid;}' +
         '.markdown-body h2:first-child,.markdown-body h3:first-child{margin-top:0;}' +
-        '.markdown-body h4{font-size:10.5pt;color:#1e40af;margin:12px 0 4px;break-after:avoid;page-break-after:avoid;}' +
-        '.markdown-body h5{font-size:9.8pt;color:#374151;margin:8px 0 3px;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body h4{font-size:1.06em;color:#1e40af;margin:12px 0 4px;break-after:avoid;page-break-after:avoid;}' +
+        '.markdown-body h5{font-size:1em;color:#374151;margin:8px 0 3px;break-after:avoid;page-break-after:avoid;}' +
         '.markdown-body p{margin:0 0 7px;orphans:3;widows:3;}' +
         '.markdown-body strong{color:#111827;font-weight:600;}' +
         '.markdown-body ul,.markdown-body ol{margin:0 0 7px;padding-left:18px;}' +
         '.markdown-body li{margin-bottom:3px;}' +
         '.markdown-body blockquote{margin:10px 0;padding:8px 12px;border-left:4px solid #3b82f6;background:#f8fafc;color:#475569;border-radius:0 6px 6px 0;break-inside:avoid;page-break-inside:avoid;}' +
         '.markdown-body code{background:#f3f4f6;padding:1px 4px;border-radius:4px;font-family:Consolas,monospace;font-size:0.9em;}' +
-        '.markdown-body pre{background:#f8fafc;padding:10px;border-radius:6px;overflow-x:auto;border:1px solid #e5e7eb;font-size:8.5pt;break-inside:avoid;page-break-inside:avoid;}' +
-        '.markdown-body table{border-collapse:collapse;width:100%;margin:12px 0;font-size:8.8pt;table-layout:fixed;word-wrap:break-word;break-inside:avoid;page-break-inside:avoid;}' +
+        '.markdown-body pre{background:#f8fafc;padding:10px;border-radius:6px;overflow-x:auto;border:1px solid #e5e7eb;font-size:0.88em;break-inside:avoid;page-break-inside:avoid;}' +
+        '.markdown-body table{border-collapse:collapse;width:100%;margin:12px 0;font-size:0.9em;table-layout:fixed;word-wrap:break-word;break-inside:avoid;page-break-inside:avoid;}' +
         '.markdown-body th,.markdown-body td{border:1px solid #d1d5db;padding:4px 6px;text-align:left;}' +
         '.markdown-body th{background:#f3f4f6;font-weight:600;}' +
         '.markdown-body hr{border:none;border-top:1px solid #e5e7eb;margin:16px 0;}' +

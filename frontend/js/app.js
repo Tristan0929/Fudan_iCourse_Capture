@@ -1142,7 +1142,10 @@ document.addEventListener("alpine:init", () => {
         '<div id="print-margin-overlay" class="' + overlayClass + '"><div class="margin-label">NOTES / 课本补充</div></div>' +
         '<div id="print-container" class="layout-' + layout + '">' + sectionsHtml + '</div>' +
         '<script>window.addEventListener("load",function(){' +
-        'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"$",right:"$",display:false}],throwOnError:false});}catch(e){}}' +
+        // renderMarkdown converts all math to \[ \] / \( \) (see render.js
+        // _stashFormulas), so the print window MUST match those delimiters —
+        // not just $$ / $ — or every formula stays literal in the PDF.
+        'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\\\[",right:"\\\\]",display:true},{left:"\\\\(",right:"\\\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false});}catch(e){}}' +
         'setTimeout(function(){window.print();},350);' +
         '});</script></body></html>'
       );

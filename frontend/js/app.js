@@ -1070,16 +1070,20 @@ document.addEventListener("alpine:init", () => {
       };
 
       // 自动提取各级标题生成紧凑双栏「本节知识脉络」
-      var buildTocHtml = function (bodyEl) {
+      var buildTocHtml = function (bodyEl, secId) {
         var headings = Array.from(bodyEl.querySelectorAll("h2, h3, h4")).filter(function (h) {
           return !h.closest(".notice-card");
         });
         if (headings.length < 2) return "";
-        var items = headings.map(function (h) {
+        var items = headings.map(function (h, hi) {
+          var hid = secId + "-h" + hi;
+          h.id = hid;                                 // anchor target inside the body
           var isMajor = (h.tagName === "H2" || h.tagName === "H3");
           var cls = isMajor ? "toc-h3" : "toc-h4";
           var prefix = isMajor ? "▪ " : "· ";
-          return '<li class="' + cls + '">' + esc(prefix + h.textContent.trim()) + "</li>";
+          // Real <a href="#id"> — Chrome's Save-as-PDF keeps internal links
+          // clickable, so this TOC jumps to the section in the exported PDF.
+          return '<li class="' + cls + '"><a href="#' + hid + '">' + esc(prefix + h.textContent.trim()) + "</a></li>";
         }).join("");
         return '<div class="print-toc"><div class="print-toc-title">本节知识脉络</div><ul class="print-toc-list">' + items + "</ul></div>";
       };
@@ -1093,10 +1097,10 @@ document.addEventListener("alpine:init", () => {
         bodyEl.innerHTML = ICS.render.renderMarkdown(mdText);
         enhanceNoticeCard(bodyEl);
 
-        var tocHtml = buildTocHtml(bodyEl);
+        var tocHtml = buildTocHtml(bodyEl, "sec" + idx);
         var seqLabel = isMulti ? ("第 " + (idx + 1) + " / " + selected.length + " 讲  ·  ") : "";
         var dateLabel = lec.date ? ("上课日期：" + lec.date) : "";
-        return '<section class="print-lesson">' +
+        return '<section class="print-lesson" id="lec-' + idx + '">' +
           '<div class="print-header">' +
             '<div class="print-course-tag">' + esc(courseTitle) + '</div>' +
             '<h1 class="print-title">' + esc(lec.sub_title || "Untitled") + '</h1>' +
@@ -1106,6 +1110,18 @@ document.addEventListener("alpine:init", () => {
           bodyEl.outerHTML +
         '</section>';
       }).join("");
+
+      // Master clickable TOC for a multi-lecture (合订) export; it sits on its
+      // own page (the first .print-lesson then page-breaks after it).
+      var masterToc = "";
+      if (isMulti) {
+        var mtItems = selected.map(function (lec, idx) {
+          var t = (lec.date ? lec.date + "  " : "") + (lec.sub_title || ("第 " + (idx + 1) + " 讲"));
+          return '<li><a href="#lec-' + idx + '">' + esc(t) + "</a></li>";
+        }).join("");
+        masterToc = '<div class="print-toc master-toc"><div class="print-toc-title">目录 · 共 ' +
+          selected.length + ' 讲</div><ol class="master-toc-list">' + mtItems + "</ol></div>";
+      }
 
       var katexTags = Array.from(document.querySelectorAll('link[href*="katex"], script[src*="katex"]'))
         .map(function (el) { return el.outerHTML; }).join("\n");
@@ -1167,16 +1183,27 @@ document.addEventListener("alpine:init", () => {
         '.markdown-body th{background:#f3f4f6;font-weight:600;}' +
         '.markdown-body hr{border:none;border-top:1px solid #e5e7eb;margin:16px 0;}' +
         '.katex-display{font-size:0.9em;overflow:hidden;break-inside:avoid;page-break-inside:avoid;}' +
-        '@media screen{body{padding:24px 32px;background:#f3f4f6;} #print-container{background:#fff;max-width:900px;margin:0 auto;padding:28px 36px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} #print-margin-overlay.active{display:none;}}' +
+        '.print-toc-list a,.master-toc-list a{color:inherit;text-decoration:none;}' +
+        '.master-toc-list{margin:0;padding-left:20px;line-height:1.9;color:#334155;font-size:10pt;}' +
+        '.master-toc-list li{margin:2px 0;}' +
+        // Screen-only preview toolbar; hidden in the actual print/PDF.
+        '#pdf-bar{position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e3a8a;color:#fff;padding:9px 18px;display:flex;align-items:center;gap:14px;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;box-shadow:0 2px 8px rgba(0,0,0,0.25);}' +
+        '#pdf-bar button{background:#fff;color:#1e3a8a;border:none;padding:7px 16px;border-radius:7px;font-weight:700;cursor:pointer;font-size:14px;}' +
+        '#pdf-bar .hint{opacity:0.92;font-size:12px;line-height:1.4;}' +
+        '@media print{#pdf-bar{display:none !important;}}' +
+        '@media screen{body{padding:60px 32px 24px;background:#f3f4f6;} #print-container{background:#fff;max-width:900px;margin:0 auto;padding:28px 36px;box-shadow:0 2px 8px rgba(0,0,0,0.08);} #print-margin-overlay.active{display:none;}}' +
         '</style></head><body>' +
+        '<div id="pdf-bar"><button onclick="window.print()">⬇ 下载 / 打印为 PDF</button>' +
+          '<span class="hint">这是预览。点按钮后，在打印框的「目标 / 打印机」里选「另存为 PDF」即可下载。目录可点击跳转。</span></div>' +
         '<div id="print-margin-overlay" class="' + overlayClass + '"><div class="margin-label">NOTES / 课本补充</div></div>' +
-        '<div id="print-container" class="layout-' + layout + '">' + sectionsHtml + '</div>' +
+        '<div id="print-container">' + masterToc + sectionsHtml + '</div>' +
         '<script>window.addEventListener("load",function(){' +
         // renderMarkdown converts all math to \[ \] / \( \) (see render.js
         // _stashFormulas), so the print window MUST match those delimiters —
         // not just $$ / $ — or every formula stays literal in the PDF.
         'if(window.renderMathInElement){try{window.renderMathInElement(document.body,{delimiters:[{left:"$$",right:"$$",display:true},{left:"\\\\[",right:"\\\\]",display:true},{left:"\\\\(",right:"\\\\)",display:false},{left:"$",right:"$",display:false}],throwOnError:false});}catch(e){}}' +
-        'setTimeout(function(){window.print();},350);' +
+        // No auto-print: the window is a PREVIEW; the user reviews, then clicks
+        // the toolbar button to open the print/Save-as-PDF dialog themselves.
         '});</script></body></html>'
       );
       printWin.document.close();

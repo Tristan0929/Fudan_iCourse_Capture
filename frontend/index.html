@@ -1531,8 +1531,26 @@
       </p>
     </div>
 
+    <div class="px-4 py-3 border-t border-gray-100">
+      <p class="text-xs font-medium text-gray-600 mb-1.5">导出内容（打包为 ZIP）</p>
+      <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+        <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+          <input type="checkbox" x-model="batchOptSummary" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+          <span>摘要 <span class="text-xs text-gray-400">.md</span></span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+          <input type="checkbox" x-model="batchOptTranscript" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+          <span>逐字稿 <span class="text-xs text-gray-400">.txt</span></span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-gray-700 cursor-pointer">
+          <input type="checkbox" x-model="batchOptPpt" class="rounded border-gray-300 text-blue-600 focus:ring-blue-400">
+          <span>PPT识别 <span class="text-xs text-gray-400">.txt</span></span>
+        </label>
+      </div>
+    </div>
+
     <div class="px-4 py-2 bg-blue-50 border-t border-blue-100 text-xs text-blue-800 leading-relaxed">
-      <p>每门课打包成一个文件夹「课程名 - 教授」，内含 <strong>00_课程名 - 教授.md</strong>（合订）与 <strong>01_日期.md、02_日期.md…</strong>（每节一份，仅摘要）。整门课全部导出，不支持选择部分课时 / PDF / 复制。</p>
+      <p>每门课一个文件夹「课程名 - 教授」：<strong>摘要</strong> 放 00_课程名 - 教授.md（合订）与 01_日期.md…（每节）；<strong>逐字稿 / PPT识别</strong> 各放一个子文件夹，每节一份 txt。整门课全部导出，不支持选择部分课时 / PDF / 复制。</p>
     </div>
 
     <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">

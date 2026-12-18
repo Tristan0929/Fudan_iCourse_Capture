@@ -312,6 +312,7 @@ document.addEventListener("alpine:init", () => {
     exportModeSeparate: true, exportModeCombined: true, exportingZip: false,
     lectureExportOpen: false,
     batchExportOpen: false, batchExportSelection: {}, batchExporting: false,
+    batchOptSummary: true, batchOptTranscript: false, batchOptPpt: false,
     autoTrackEnabled: false, autoTrackTime: "21:15", autoTrackBusy: false, autoTrackStatus: "",
     testApiBusy: false, testApiStatus: "", testApiUrl: "",
     testEmailBusy: false, testEmailStatus: "", testEmailUrl: "",
@@ -849,34 +850,50 @@ document.addEventListener("alpine:init", () => {
         function (c) { return this.batchExportSelection[c.course_id]; }, this
       );
       if (!courses.length) { this._toast("请至少选择一门课程", "error"); return; }
+      var wantSum = this.batchOptSummary, wantTx = this.batchOptTranscript, wantPpt = this.batchOptPpt;
+      if (!wantSum && !wantTx && !wantPpt) {
+        this._toast("请至少选择一种内容（摘要 / 逐字稿 / PPT）", "error"); return;
+      }
 
       this.batchExporting = true;
       try {
         var zip = new JSZip();
-        var courseCount = 0, lectureCount = 0;
+        var courseCount = 0, fileCount = 0;
         for (var ci = 0; ci < courses.length; ci++) {
           var c = courses[ci];
           var label = this._courseLabel(c);
-          var lecs = (ICS.db.getLectures(c.course_id) || []).filter(
-            function (l) { return l && l.summary && String(l.summary).trim(); }
-          );
-          if (!lecs.length) continue;
+          var allLecs = ICS.db.getLectures(c.course_id) || [];
           var folder = zip.folder(this._safeName(label));
-          var combinedParts = [];
-          for (var i = 0; i < lecs.length; i++) {
-            var md = this._summaryMdFor(lecs[i]);     // "## 日期\n\n…"
-            if (!md) continue;
-            folder.file(String(i + 1).padStart(2, "0") + "_" + this._lectureBase(lecs[i]) + ".md", md);
-            combinedParts.push(md.trim());
-            lectureCount++;
+          var sumParts = [];
+          var usedCourse = false;
+          for (var i = 0; i < allLecs.length; i++) {
+            var lec = allLecs[i];
+            // Same position-based prefix across types so 摘要/逐字稿/PPT files of
+            // one lecture share the NN (01_日期.md ↔ 逐字稿/01_日期.txt).
+            var nn = String(i + 1).padStart(2, "0") + "_" + this._lectureBase(lec);
+            if (wantSum) {
+              var md = this._summaryMdFor(lec);           // "## 日期\n\n…", null if none
+              if (md) { folder.file(nn + ".md", md); sumParts.push(md.trim()); fileCount++; usedCourse = true; }
+            }
+            if (wantTx) {
+              var tx = this._transcriptTxtFor(lec);
+              if (tx) { folder.folder("逐字稿").file(nn + ".txt", tx); fileCount++; usedCourse = true; }
+            }
+            if (wantPpt) {
+              var ppt = this._pptTxtFor(lec);
+              if (ppt) { folder.folder("PPT识别").file(nn + ".txt", ppt); fileCount++; usedCourse = true; }
+            }
           }
-          if (combinedParts.length) {
+          // Summary gets a combined 00_ file at the course-folder root (H1 course
+          // + H2 dates); 逐字稿/PPT stay per-lecture inside their subfolders.
+          if (wantSum && sumParts.length) {
             folder.file("00_" + this._safeName(label) + ".md",
-              "# " + label + "\n\n" + combinedParts.join("\n\n---\n\n") + "\n");
+              "# " + label + "\n\n" + sumParts.join("\n\n---\n\n") + "\n");
+            fileCount++;
           }
-          courseCount++;
+          if (usedCourse) courseCount++;
         }
-        if (!lectureCount) { this._toast("所选课程暂无可导出的摘要", "error"); return; }
+        if (!fileCount) { this._toast("所选课程暂无可导出的对应内容", "error"); return; }
         var blob = await zip.generateAsync({ type: "blob" });
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
@@ -886,7 +903,7 @@ document.addEventListener("alpine:init", () => {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-        this._toast("已打包 " + courseCount + " 门课 · " + lectureCount + " 节摘要", "success");
+        this._toast("已打包 " + courseCount + " 门课 · " + fileCount + " 个文件", "success");
         this.batchExportOpen = false;
       } catch (e) {
         this._toast("打包失败：" + (e?.message || e), "error");

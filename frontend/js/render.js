@@ -36,6 +36,20 @@ function _stashFormulas(mdText) {
     return stash("\\[" + f + "\\]");
   });
 
+  // 2.5 Normalize the model's "pseudo-math" money amounts into plain text.
+  //     The LLM wraps plain figures in $...$ with LaTeX {,} thousands
+  //     separators — "$5{,}000$", "$500$", "$1{,}000+2{,}000=3{,}000$".
+  //     Because step 3's currency-aware rule (correctly) refuses to open math
+  //     on $<digit>, these would otherwise leak verbatim as "$5{,}000$" with
+  //     the braces showing. Content here is purely numeric/operator (no
+  //     letters, no CJK), so it can never span real prose — turn it into clean
+  //     "$5,000". Plain text reads better than KaTeX inside Chinese sentences
+  //     and matches how amounts are written elsewhere. Real inline math
+  //     ($x+y$, $a_1$) starts with a non-digit and is untouched.
+  text = text.replace(/\$(\d(?:[\d.,+\-=\s]|\{,\})*?)\$/g, function (_, inner) {
+    return "$" + inner.replace(/\{,\}/g, ",");
+  });
+
   // 3. Stash $...$ inline math — CURRENCY-AWARE. The model is told to write
   //    inline math as $...$, but finance/econ notes also use $ for money
   //    (US$25 billion, $43.5 billion). A naive $...$ pairs a currency $ with a

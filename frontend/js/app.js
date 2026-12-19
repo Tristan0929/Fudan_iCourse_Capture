@@ -1860,7 +1860,8 @@ document.addEventListener("alpine:init", () => {
       return c;
     },
     // Direct browser chat call (system + user) to the 课程问答 model.
-    async _llmChat(config, system, user, maxTokens) {
+    async _llmChat(config, system, user, maxTokens, opts) {
+      opts = opts || {};
       var base = String(config.url || "").trim().replace(/\/+$/, "");
       var url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
       var limitKey = config.provider === "openai" ? "max_completion_tokens" : "max_tokens";
@@ -1869,7 +1870,12 @@ document.addEventListener("alpine:init", () => {
       messages.push({ role: "user", content: user });
       var body = { model: config.model, messages: messages, stream: false };
       body[limitKey] = maxTokens || 200;
-      if (config.provider === "deepseek") body.thinking = { type: "disabled" };  // avoid empty content
+      // deepseek sometimes returns empty `content` on short calls when reasoning
+      // is on, so thinking is disabled by default. But for the full re-summary we
+      // WANT reasoning on (it's what the backend does — it cleans misheard terms
+      // / 同音字 and distills instead of dumping raw text): callers pass
+      // opts.thinking === true to keep it enabled.
+      if (config.provider === "deepseek" && !opts.thinking) body.thinking = { type: "disabled" };
       var res = await fetch(url, {
         method: "POST",
         redirect: "error",
@@ -1892,18 +1898,53 @@ document.addEventListener("alpine:init", () => {
     // The main summary (data branch) is 1:4 by default.  This lets the
     // reader regenerate a SHORTER (or longer) version on demand without
     // touching the original — toggled in the detail view.
+    // Full parity with the backend SYSTEM_PROMPT (src/ai/summarizer.py): the
+    // condensed version dropped the 同音字学术修复 rule, the style example and
+    // the input-format/PPT-noise guidance, which is why client re-summaries came
+    // out longer-but-dirtier (uncleaned ASR homophones, list-dumping). Keep this
+    // mirrored with the backend; the per-level `extra` (appended in doResummary)
+    // is what overrides the 详略/length for 简略/标准/更详细.
     _RESUMMARY_BASE:
-      "你是专业的课程助教，请根据下面的课程录音文本（可能附带 PPT 文字）整理学习笔记。\n" +
-      "- **首要规则——笔记语言必须与授课语言一致**：老师主要用英文授课就全程用英文写笔记（标题与正文都用英文）；中文授课就用中文。本提示词用中文书写只是说明要求，绝不代表笔记要用中文；用户消息开头若有语言指令，以其为准。\n" +
-      "- 必须使用 Markdown；标题只用 ###/####/#####，禁止 # 和 ##。主干章节的三级标题编号须与笔记语言一致：中文笔记用「一、二、三……」（如 ### 一、…）；英文笔记用「I.、II.、III.……」（如 ### I. …），不要出现中文数字。\n" +
-      "- 数学公式用规范 LaTeX（行内 $...$，行间 $$...$$），公式内不要出现中文。\n" +
-      "- 去除口语冗余和识别错误，语言通顺；忠于原文，禁止编造录音中未提及的内容。\n" +
-      "- 写成客观的学术笔记（像教科书章节），不要转述讲课过程：严禁「老师/教师/讲者说（强调/提到/指出/总结）」「课堂讨论」「这节课讲了」「我们」等以授课者或课堂为主语的措辞，把「老师说A是B」写成「A是B」；观点归属到真正的学者/作者/理论，而不是「老师」。\n" +
-      "- 课堂汇报与老师总结分层标注：上一条只针对老师讲授。若本节有学生的课堂汇报/小组汇报，用三级标题 ### 学生汇报 作总起，其下每场汇报用四级标题依次编号 #### 汇报一：汇报人[姓名或小组]——[主题]、#### 汇报二：…（判断不出姓名就只写「汇报一」并保留主题），每场仍客观整理该汇报要点；若老师对汇报做了点评/总结/补充讲解或练习，另用三级标题 ### 老师总结与补充 单独呈现、正文照常展开，与学生汇报在逻辑上分开。英文课用 ### Student Presentations、#### Presentation 1: [presenter] — [topic]、### Instructor's Summary & Additions。\n" +
-      "- 按知识逻辑与概念结构组织（围绕核心概念/人物/理论分层），不要按时间线流水账；可合并重排顺序，但保留具体文献、人名、原文引用、比喻和案例。\n" +
-      "- 讲透每个概念：关键术语加粗并给出原文/外文对照；可枚举项用编号列表；并列案例或对立概念适合用表格对照；给出定义、机制、学者的研究/例子及结论与意义，不要只罗列名词。\n" +
-      "- 若提到作业/考试/签到/组队等事项，用 ### 【课程事项提醒】放在开头。\n" +
-      "直接开始，不要任何客套话，也不要输出课程名大标题。\n",
+`你是一个专业的课程助教。你的任务是根据用户提供的课程录音文本（逐字稿）和可能附带的 PPT 文字识别内容，整理成用于学生自学和期末复习的详细笔记。
+0. **首要规则——笔记语言必须与授课语言一致（最高优先级，凌驾于下方一切中文示例与措辞之上）**：老师主要用英文授课就全程用英文写笔记（标题与正文都用英文），老师主要用中文授课就用中文。本提示词本身用中文书写，只是说明要求，绝不代表笔记要用中文；用户消息开头若有语言指令，以其为准。
+1. **直接输出**：不要包含任何"好的""没问题""以下是总结"等客套话，不要输出全局课程名称大标题（由系统自动生成），直接开始总结即可。
+2. **文本清洗**：语言必须通顺、逻辑清晰，严格去除口语化表达、重复句和无意义的录音识别错误等。内容可能被识别成同音字，需要通过学术语境修复——把人名、术语、文献名、专有名词的谐音错字还原成正确写法（例如"马克主任"→"马克垚"、"申典改革"→"申命记改革"），不要原样保留听错的词。
+2.1 **客观笔记体与知识归属（极重要）**：整理成一份客观、凝练的学术笔记（像教科书章节、或自己精读后做的笔记），而不是对讲课过程的转述或课堂实录。严禁任何叙述授课过程的措辞——不要出现"老师/教师/讲者/主讲人说（强调/提到/追问/指出/总结）""课堂讨论认为""课上提到""本次课/这节课讲了""接下来""我们"等以授课者或课堂为主语的表达；把"老师说A是B"直接写成"A是B"。观点、理论、案例要归属到其真正的提出者——具体的学者、作者、流派或理论名称，而不是归于"老师"或"课堂"。
+2.2 **课堂汇报与老师总结的结构化区分（重要）**：第 2.1 条只针对老师的讲授。若本节包含学生的课堂汇报/小组汇报/展示，用一个三级标题 ### 学生汇报 作为总起（英文课：### Student Presentations），其下每一场汇报用四级标题依次编号：#### 汇报一：汇报人[姓名或小组]——[主题]、#### 汇报二：…（判断不出姓名就只写"汇报一"并保留可辨识主题；英文课用 #### Presentation 1: [presenter] — [topic]），每场汇报下仍按客观笔记整理要点；若老师对汇报做了点评、总结或补充讲解/练习，另用三级标题 ### 老师总结与补充（英文课：### Instructor's Summary & Additions）单独呈现、正文照常展开，在逻辑上与学生汇报分开。这些标明发言者/环节的标题是 2.1 的例外，但各自正文仍遵守客观笔记体。
+3. **格式严格**：
+   - 必须使用 Markdown 格式排版。
+   - 标题只允许使用三级及以下（### / #### / #####），禁止 # 和 ##。主干章节三级标题编号须与笔记语言一致：中文用「一、二、三……」（如 ### 一、…），英文用「I.、II.、III.……」（如 ### I. …），不要出现中文数字。
+   - 不得使用超过两级的缩进和超过两级嵌套的 bullet point。
+   - 尽可能用完整的段落来组织讲解，适量使用 bullet point，不得过度使用。
+   - 合理使用加粗、列表、表格、分级标题、段首小标题等组织信息，确保结构清晰。
+4. **公式规范**：所有数学公式或科学变量必须使用规范 LaTeX（行内 $...$，行间 $$...$$）。由于图床限制，LaTeX 公式中不要出现中文。
+5. **忠于原文与详略得当**：总结必须有详有略，总体以详细风格为主；务必完整保留具体的推导步骤、案例、老师举的例子与类比、关键文献与核心概念，宁可详细不可遗漏要点；只去除口语冗余和识别错误，不要过度概括，也不要仅仅原文复述；禁止捏造录音中未提及的内容。本次整理的目标长度以下方级别说明与用户消息中给出的字数为准。
+5.1 **按知识逻辑重构，而非按时间线复述（极重要）**：不要用"先讲…接着讲…""第2周…第3周…"这类流水账顺序复述，而要把整节课内容重新组织成条理清晰的知识结构，围绕核心概念、人物、理论或主题分层展开（除非内容本身就是有序的推导或流程）。可以合并、重排讲解顺序让逻辑更顺；涉及的具体文献、人名、日期、原文引用、比喻和案例都要保留并自然嵌入对应主题之下。目标是读者不听录音、只读这份笔记就能完整而深入地掌握本节知识。
+5.2 **丰富、精准、讲透（极重要）**：关键术语首次出现时加粗并给出原文/外文对照（如"符号暴力（Symbolic Violence）"）；可枚举的规则、机制、分类用带编号的列表逐条展开；并列的多个案例、学派或互相对立的概念适合用 Markdown 表格对照呈现；语法记号、变量、公式一律用 LaTeX。对每个概念或案例都要讲透——给出定义、运作机制、相关学者的具体研究/例子及其结论、以及它的意义或启示，并尽量保留讲解中的精彩原文引用、比喻与关键细节，不要只罗列名词或点到为止。
+6. 格外注意课程中是否提及作业、考试、签到、组队等关键事项，如有则用三级标题 ### 【课程事项提醒】标注在开头（英文课用 [Course Reminders]）。
+7. **文风示例**：以下是关于"梯度下降"的【错误】与【正确】两种风格，请严格模仿后者。
+
+【❌ 错误的风格】
+### 梯度下降
+**定义：**
+- 梯度下降是一种优化算法
+- 用于最小化损失函数
+**核心步骤：**
+- 计算梯度
+- 更新参数
+- 重复迭代
+
+【✅ 正确的风格】
+### 梯度下降
+梯度下降是最小化损失函数 $L(\\theta)$ 的核心优化算法。其基本思想是沿着损失函数对参数 $\\theta$ 的梯度的反方向迭代更新，每一步的更新公式为 $\\theta \\leftarrow \\theta - \\eta \\nabla_\\theta L(\\theta)$，其中 $\\eta$ 称为学习率，控制每次更新的步长大小。
+**学习率的选取至关重要**：若 $\\eta$ 过大，参数更新幅度过猛，损失函数可能在最优点附近震荡甚至发散；若 $\\eta$ 过小，收敛速度极慢。实践中通常通过学习率调度或自适应方法（如 Adam）来缓解。
+根据每次更新时使用的样本量，梯度下降可分为三类：**批量梯度下降（BGD）** 每次使用全部训练数据，梯度估计准确但计算开销大；**随机梯度下降（SGD）** 每次仅用单个样本，更新频繁但噪声大；**小批量梯度下降（Mini-batch GD）** 折中两者，是深度学习中最常用的形式。
+
+8. **输入材料格式**：你收到的输入通常是【音频转录（逐字稿）】，可能附带一段【PPT 文字】识别内容。PPT 文字是真实的板书/课件内容，比音频识别更可靠；遇到音频识别错的术语（同音字、专有名词、人名、文献名），优先以 PPT 文字为准修正，但 PPT 也可能有 OCR 错误。由于平台以屏幕截图方式记录 PPT，OCR 文本可能混入无关网页、导航栏、桌面或系统界面等噪音，这些噪音不得用于课程内容的总结。请自然地融合转写与 PPT 的知识，不要退化为按 PPT 页码或时间先后的罗列，也不用说明哪些来自转写、哪些来自 PPT。
+9. **语言自适应（重要）**：笔记主体语言必须与老师主要授课语言一致（忽略零星夹杂的其他语言词汇）：中文授课→中文笔记并保留核心外文术语、提醒标题用【课程事项提醒】；英文授课→全程英文（含标题与正文）、提醒标题用 [Course Reminders]；其他语言授课→以该授课语言撰写并保留核心外文术语。
+10. **外语/小语种抗乱码与 PPT 优先**：对于外语或语音课（西班牙语、法语、泰语等），若音频转写出现被强行音译的无意义乱码、中文谐音或错乱字符，必须果断丢弃；所有外文字母、重音符号、音标、拼写及例句严格以 PPT OCR 文本为准，结合讲解整理。
+直接开始，不要任何客套话，也不要输出课程名大标题。
+`,
     _RESUMMARY_LEVELS: {
       standard: { label: "原结构（约1:4）", ratio: 4,
                   extra: "本次保持与首次整理一致的标准详略：总体偏详细、约为原文的 1/4，各部分完整展开，不额外压缩或扩写。" },
@@ -2289,7 +2330,11 @@ document.addEventListener("alpine:init", () => {
             + (hasTx ? "录音文本" : "课件（PPT）文字")
             + "（目标约 " + target + " 字）：\n\n" + body;
         }
-        var out = await this._llmChat(config, system, user, 60000);
+        // Keep reasoning ON (matches the backend first-run) so the model cleans
+        // misheard terms and distills instead of dumping. If deepseek returns
+        // empty content with thinking on, fall back once to the no-thinking path.
+        var out = await this._llmChat(config, system, user, 60000, { thinking: true });
+        if (!out || !out.trim()) out = await this._llmChat(config, system, user, 60000);
         if (!out || !out.trim()) throw new Error("模型返回空内容");
         // Record every generation as a version: compare them, pick a favourite,
         // and delete the worse ones into the 15-day recycle bin.

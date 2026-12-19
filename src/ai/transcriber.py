@@ -37,6 +37,14 @@ BYTES_PER_SAMPLE = 4  # float32
 BYTES_PER_SECOND = SAMPLE_RATE * BYTES_PER_SAMPLE
 SILENCE_GAP_THRESHOLD_SEC = 30 * 60  # 30 min of no speech → suspected cutoff
 
+# Tail-f download health (only applies to the disk-buffer prefetch path).
+# If ffmpeg produces no new audio bytes for STALL_SECONDS the campus video
+# stream has effectively stalled (typically the server throttling an
+# off-campus CI runner to zero).  Abort fast with StallError so the top-level
+# driver can restart the whole run instead of burning the full 2 h timeout.
+STALL_SECONDS = 180.0
+HEARTBEAT_SECONDS = 30.0  # tail-f: emit a progress/heartbeat line this often
+
 
 # ── Shared resource meter state (network delta tracking) ──────────────────
 _rm_net_last: tuple[float, int, int] | None = None
@@ -385,6 +393,8 @@ class Transcriber:
         last_report = t0
         last_segment_at = 0.0
         silence_marked = False
+        last_data_at = t0       # last time read_fn returned real bytes
+        last_heartbeat = t0     # last tail-f heartbeat line
 
         while True:
             now = time.time()
@@ -398,9 +408,27 @@ class Transcriber:
                 if is_eof_fn():
                     break
                 if wait_on_empty_sec > 0:
+                    # Tail-f (disk file) source: ffmpeg is still downloading.
+                    # Keep the log alive with a heartbeat, and bail out fast
+                    # if the stream has genuinely stalled.
+                    if now - last_heartbeat >= HEARTBEAT_SECONDS:
+                        stalled = now - last_data_at
+                        print(
+                            f"[Transcriber] 下载/等待中… 已消费 "
+                            f"{total_bytes / 1024 / 1024:.1f} MB, "
+                            f"{stalled:.0f}s 无新音频{_resource_meter('cpu')}",
+                            flush=True,
+                        )
+                        last_heartbeat = now
+                    if now - last_data_at > STALL_SECONDS:
+                        raise StallError(
+                            f"音频流卡死：{STALL_SECONDS:.0f}s 无新数据"
+                            f"（已下载 {total_bytes / 1024 / 1024:.1f} MB）"
+                        )
                     time.sleep(wait_on_empty_sec)
                 continue
 
+            last_data_at = now
             total_bytes += len(raw)
             samples = np.frombuffer(raw, dtype=np.float32)
             total_read += len(samples)
@@ -794,3 +822,11 @@ class IncompleteAudioError(RuntimeError):
 
 class NoAudioStreamError(RuntimeError):
     """Raised when the media contains no audio stream (video-only file)."""
+
+
+class StallError(RuntimeError):
+    """Raised when a tail-f audio download produces no new bytes for
+    ``STALL_SECONDS`` — the campus video stream has stalled (typically the
+    server throttling an off-campus CI runner to zero).  Signals the
+    top-level driver to restart the whole run rather than wait out the full
+    transcription timeout and burn retries on a lecture that can't download."""

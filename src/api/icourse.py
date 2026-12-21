@@ -189,7 +189,12 @@ class ICourseClient:
         import json
         items = []
         page = 1
-        while True:
+        # Hard cap on pages so a misbehaving API (one that ignores the `page`
+        # param and keeps returning a full page, or repeats the same page)
+        # can't spin this loop forever and silently wedge the pipeline. A real
+        # lecture is a few hundred screenshots at most → well under this.
+        max_pages = 200
+        while page <= max_pages:
             url = f"{self.base_url}/pptnote/v1/schedule/search-ppt"
             resp = self.vpn.get(
                 url,
@@ -228,6 +233,12 @@ class ICourseClient:
             # rapid burst of requests at the platform.
             if config.API_PACING_DELAY > 0:
                 time.sleep(config.API_PACING_DELAY)
+        else:
+            # Loop exited via the `while page <= max_pages` guard, not a break.
+            print(
+                f"    [WARN] get_ppt_list hit the {max_pages}-page cap for "
+                f"{sub_id}; stopping pagination (possible API paging bug)."
+            )
         items.sort(key=lambda x: x["created_sec"])
         return items
 

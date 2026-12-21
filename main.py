@@ -25,6 +25,7 @@ from src.api.icourse import ICourseClient
 from src.pipeline.lecture_runner import LectureRunner
 from src.runtime.reporter import Reporter
 from src.runtime.scheduler import Scheduler
+from src.runtime.watchdog import ActivityWatchdog
 from src.ai.summarizer import Summarizer
 from src.ai.transcriber import StallError, Transcriber
 from src.api.webvpn import SecondFactorError, WebVPNSession
@@ -548,27 +549,47 @@ def run_with_stall_restart(max_attempts: int = 3) -> None:
     stream is effectively unreachable right now, so give up with a clear
     message instead of looping forever and burning CI minutes.
     """
+    # Global activity watchdog: a StallError only covers a dead audio stream
+    # DURING transcription.  This also catches a run that wedges BEFORE
+    # transcription starts (e.g. a prefetch network call that hangs) by
+    # watching for total log silence and interrupting the main thread, which
+    # surfaces here as a KeyboardInterrupt with wd.fired set.
+    wd = ActivityWatchdog(config.PIPELINE_STALL_SECONDS)
+    wd.start()
+
     for attempt in range(1, max_attempts + 1):
+        wd.rearm()
         try:
             run()
+            wd.disarm()
             return
         except StallError as e:
-            if attempt < max_attempts:
-                print(
-                    f"\n[Stall] 第 {attempt}/{max_attempts} 次运行在下载阶段卡死"
-                    f"（{e}）；10 秒后从头重跑 Single Run"
-                    f"（已完成的课次会自动跳过）...\n",
-                    flush=True,
-                )
-                time.sleep(10)
-            else:
-                print(
-                    f"\n[Stall] 连续 {max_attempts} 次都在下载阶段卡死，"
-                    f"判定复旦视频流当前拉不动，已放弃本次 Single Run。"
-                    f"请稍后在 GitHub 网页上重新触发。\n",
-                    flush=True,
-                )
-                sys.exit(1)
+            wd.disarm()
+            reason = f"下载阶段卡死（{e}）"
+        except KeyboardInterrupt:
+            wd.disarm()
+            if not wd.fired:
+                raise   # a genuine external interrupt (Ctrl-C), not a stall
+            reason = (
+                f"整条流水线静默超过 {config.PIPELINE_STALL_SECONDS:.0f}s"
+                f"（看门狗触发，可能卡在转录开始前的预取/网络调用）"
+            )
+
+        if attempt < max_attempts:
+            print(
+                f"\n[Stall] 第 {attempt}/{max_attempts} 次运行{reason}；"
+                f"10 秒后从头重跑 Single Run"
+                f"（已完成的课次会自动跳过）...\n",
+                flush=True,
+            )
+            time.sleep(10)
+        else:
+            print(
+                f"\n[Stall] 连续 {max_attempts} 次都卡死（最后一次：{reason}），"
+                f"已放弃本次 Single Run。请稍后在 GitHub 网页上重新触发。\n",
+                flush=True,
+            )
+            sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -200,6 +200,14 @@ IMAGE_WORKERS = int(os.environ.get("IMAGE_WORKERS", "6"))
 # into a steady trickle, which is the single most effective guard against
 # tripping the platform's abuse detection.  Set to 0 to disable.
 API_PACING_DELAY = float(os.environ.get("API_PACING_DELAY", "0.6"))
+# Global activity watchdog (main.run_with_stall_restart): if the WHOLE run
+# produces no log output for this many seconds it is judged wedged — the run
+# is interrupted and restarted from scratch (already-done lectures are skipped).
+# Covers stalls the transcriber's own audio watchdog can't see, e.g. a network
+# call during prefetch that hangs BEFORE transcription starts.  During healthy
+# transcription the ASR heartbeat prints every ~30s, so this stays far above
+# that; raise it if a legitimately slow step ever trips it.
+PIPELINE_STALL_SECONDS = float(os.environ.get("PIPELINE_STALL_SECONDS", "300"))
 # OCR pool: pool size is the hard ceiling; a fixed BoundedSemaphore(OCR_MAX_TARGET)
 # gates live concurrency since RapidOCR is single-threaded CPU-bound.
 OCR_MAX_WORKERS = int(os.environ.get("OCR_MAX_WORKERS", "8"))

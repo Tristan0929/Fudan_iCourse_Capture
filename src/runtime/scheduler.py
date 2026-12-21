@@ -54,34 +54,69 @@ class PrefetchCache:
         # sub_id -> {"items": list[dict]|None, "futures": dict[int, Future]}
         self._cache: dict[str, dict] = {}
 
+    # How long wait() will block for the list-fetch body before giving up and
+    # proceeding WITHOUT PPT for this lecture (the rows reappear on a later
+    # run).  get_ppt_list is itself bounded (per-request timeouts + page cap),
+    # so this is a backstop against a wedged fetch — it must never let a slow
+    # next-lecture prefetch hold up the current lecture's transcription.
+    _LIST_WAIT_SECONDS = 180.0
+
     def schedule(self, client, course_id: str, sub_id: str):
+        """Warm the cache for a lecture WITHOUT blocking the caller.
+
+        The PPT-list fetch (``get_ppt_list``, a paginated network walk) and
+        the image-download submission run on a background thread.  This used
+        to run inline on the caller's thread, so the Phase-C prefetch of the
+        *next* lecture could wedge the whole pipeline on a slow list fetch —
+        before the current lecture's transcription (and its stall watchdog)
+        ever started.  ``wait()`` synchronizes on ``entry['ready']``.
+        """
         sub_id = str(sub_id)
         with self._lock:
             if sub_id in self._cache:
                 return
-            self._cache[sub_id] = {"items": None, "futures": {}}
+            entry = {"items": None, "futures": {}, "ready": threading.Event()}
+            self._cache[sub_id] = entry
 
+        threading.Thread(
+            target=self._schedule_body,
+            args=(client, course_id, sub_id, entry),
+            name=f"ppt-list-{sub_id}", daemon=True,
+        ).start()
+
+    def _schedule_body(self, client, course_id: str, sub_id: str,
+                       entry: dict) -> None:
+        """Background body of ``schedule``: fetch the PPT list, submit image
+        downloads, publish them on ``entry`` and signal readiness.  Always
+        sets ``entry['ready']`` — even on failure — so ``wait()`` can't hang
+        waiting for a fetch that errored out."""
         try:
-            ppt_items = client.get_ppt_list(course_id, sub_id)
-        except Exception as e:
-            if self._reporter:
-                self._reporter.ppt_list_failed(type(e).__name__, str(e))
-            ppt_items = []
-        for idx, item in enumerate(ppt_items, start=1):
-            item["page_num"] = idx
+            try:
+                ppt_items = client.get_ppt_list(course_id, sub_id)
+            except Exception as e:
+                if self._reporter:
+                    self._reporter.ppt_list_failed(type(e).__name__, str(e))
+                ppt_items = []
+            for idx, item in enumerate(ppt_items, start=1):
+                item["page_num"] = idx
 
-        if self._reporter and ppt_items:
-            self._reporter.image_progress_start(sub_id, len(ppt_items))
+            if self._reporter and ppt_items:
+                self._reporter.image_progress_start(sub_id, len(ppt_items))
 
-        futures: dict[int, Future] = {}
-        for item in ppt_items:
-            futures[item["page_num"]] = self._image_pool.submit(
-                self._download_one, client, item, sub_id,
-            )
+            futures: dict[int, Future] = {}
+            for item in ppt_items:
+                futures[item["page_num"]] = self._image_pool.submit(
+                    self._download_one, client, item, sub_id,
+                )
 
-        with self._lock:
-            self._cache[sub_id]["items"] = ppt_items
-            self._cache[sub_id]["futures"] = futures
+            with self._lock:
+                # Only publish if our entry is still the live one — discard()
+                # may have dropped it while we were fetching.
+                if self._cache.get(sub_id) is entry:
+                    entry["items"] = ppt_items
+                    entry["futures"] = futures
+        finally:
+            entry["ready"].set()
 
     def _download_one(self, client, item: dict, sub_id: str) -> bytes | None:
         """Image-pool worker body. Goes through the module-level
@@ -97,6 +132,17 @@ class PrefetchCache:
         with self._lock:
             entry = self._cache.get(sub_id)
         if entry is None:
+            return [], {}
+        # Block until the background list-fetch has published items+futures.
+        # Bounded: if the fetch is wedged past the backstop, proceed without
+        # PPT rather than hang the lecture (they'll be retried next run).
+        ready = entry.get("ready")
+        if ready is not None and not ready.wait(timeout=self._LIST_WAIT_SECONDS):
+            print(
+                f"    [WARN] PPT list for {sub_id} not ready after "
+                f"{self._LIST_WAIT_SECONDS:.0f}s; proceeding without PPT "
+                f"this run."
+            )
             return [], {}
         items = entry.get("items") or []
         images: dict[int, bytes] = {}

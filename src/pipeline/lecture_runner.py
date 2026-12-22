@@ -408,7 +408,15 @@ class LectureRunner:
                 official = self._try_official_transcript(sub_id) or self._try_relaxed_official(sub_id)
                 if official is not None:
                     self._used_official = True
-                return official
+                    return official
+                # Both official sources failed: fall through to the no_video
+                # handling below (return the (None, None) contract, never a
+                # bare None, or the caller's tuple-unpack raises TypeError).
+                self._reporter.lecture_skip_no_video(
+                    existing.get("sub_title", sub_id) if existing else sub_id
+                )
+                self._db.update_error(sub_id, "no_video", "no playable video URL")
+                return None, None
             # AudioDownloader returns None when get_video_url() returned
             # None — i.e. the lecture has no playable video, and the
             # official transcript is unavailable or incomplete.  Record an

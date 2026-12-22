@@ -1734,12 +1734,14 @@ document.addEventListener("alpine:init", () => {
       var ai = (this.titleMap || {})[lec.sub_id];
       if (ai && ai.title) return ai.title;
       // 1) the first real (non-reminder) ### heading — usually the cleanest
-      //    topic ("导论：…", "亚非作家运动的分裂…").
-      var t = this._firstSummaryHeading(lec.summary);
+      //    topic ("导论：…", "亚非作家运动的分裂…"). Use the pinned version so the
+      //    derived title matches what the card/detail actually show.
+      var sm = this.activeSummary(lec);
+      var t = this._firstSummaryHeading(sm);
       if (t) return t;
       // 2) no content heading (the top heading is just 【课程事项提醒】): pull
       //    a "本节课…" topic-preview sentence from the reminder/intro body.
-      t = this._reminderTopicSentence(lec.summary);
+      t = this._reminderTopicSentence(sm);
       if (t) return t;
       // 3) fall back to the date/period
       return lec.sub_title || ("课次 " + lec.sub_id);
@@ -1991,6 +1993,11 @@ document.addEventListener("alpine:init", () => {
     _svClientKey(subId) { return "ics_sv2_client_" + subId; },
     _svTrashKey(subId) { return "ics_sv2_trash_" + subId; },
     _svPurgedKey(subId) { return "ics_sv2_purged_" + subId; },
+    // The version the user pinned as "current" for this lecture. Persisted so
+    // the page keeps showing the chosen version (in the list card AND the
+    // detail view) instead of always jumping to the newest generation. Absent
+    // = follow the latest version.
+    _svActiveKey(subId) { return "ics_sv2_active_" + subId; },
     _sumverId() { return "v" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); },
     // Stable id for a server version, derived from its text (djb2) so the same
     // generation keeps the same id across reloads — that's how delete/purge
@@ -2036,6 +2043,79 @@ document.addEventListener("alpine:init", () => {
       all.sort(function (a, b) { return (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0); });
       sv.list = all;
     },
+    // Persist (or clear) the pinned-version id for a lecture.
+    _persistActive(subId, id) {
+      try {
+        if (id) localStorage.setItem(this._svActiveKey(String(subId)), id);
+        else localStorage.removeItem(this._svActiveKey(String(subId)));
+      } catch (e) {}
+    },
+    // Build the visible version list (oldest→newest) for ANY lecture, reading
+    // client / trash / purged straight from localStorage — a pure variant of
+    // _rebuildSumverList that doesn't touch this.sumver, so the list card can
+    // resolve a lecture's pinned version without opening it. _persistSumver
+    // keeps localStorage in sync for the open lecture, so both stay consistent.
+    _versionsFor(lec) {
+      if (!lec) return [];
+      var subId = String(lec.sub_id);
+      var client = [], trash = [], purged = [];
+      try { client = JSON.parse(localStorage.getItem(this._svClientKey(subId)) || "[]") || []; } catch (e) {}
+      try { trash = JSON.parse(localStorage.getItem(this._svTrashKey(subId)) || "[]") || []; } catch (e) {}
+      try { purged = JSON.parse(localStorage.getItem(this._svPurgedKey(subId)) || "[]") || []; } catch (e) {}
+      if (!Array.isArray(client)) client = [];
+      if (!Array.isArray(trash)) trash = [];
+      if (!Array.isArray(purged)) purged = [];
+      var trashIds = {}; trash.forEach(function (v) { trashIds[v.id] = true; });
+      var purgedIds = {}; purged.forEach(function (id) { purgedIds[id] = true; });
+      var server = this._serverVersions(lec).filter(function (v) {
+        return !trashIds[v.id] && !purgedIds[v.id];
+      });
+      var cli = client.filter(function (v) { return !trashIds[v.id]; });
+      var all = server.concat(cli);
+      all.sort(function (a, b) { return (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0); });
+      return all;
+    },
+    // The version a lecture should display: the pinned one if still present,
+    // else the latest. Null only when the lecture has no versions at all.
+    _activeVersionFor(lec) {
+      var list = this._versionsFor(lec);
+      if (!list.length) return null;
+      var id = null;
+      try { id = localStorage.getItem(this._svActiveKey(String(lec.sub_id))); } catch (e) {}
+      if (id) {
+        var v = list.find(function (x) { return x.id === id; });
+        if (v) return v;
+      }
+      return list[list.length - 1];
+    },
+    // Resolved display text for a lecture's summary, honouring the pinned
+    // version. Fast path: when the lecture has no version overrides at all
+    // (no pin, no client re-summaries, no trash/purge), it's just lec.summary.
+    activeSummary(lec) {
+      if (!lec) return "";
+      var subId = String(lec.sub_id), hasOverride = false;
+      try {
+        hasOverride = !!(localStorage.getItem(this._svActiveKey(subId))
+          || localStorage.getItem(this._svClientKey(subId))
+          || localStorage.getItem(this._svTrashKey(subId))
+          || localStorage.getItem(this._svPurgedKey(subId)));
+      } catch (e) {}
+      if (!hasOverride) return lec.summary || "";
+      var v = this._activeVersionFor(lec);
+      return v ? (v.text || "") : (lec.summary || "");
+    },
+    // Restore the pinned version for the open lecture; fall back to latest (and
+    // drop a stale pin that no longer matches any surviving version).
+    _restoreActive(subId) {
+      var id = null;
+      try { id = localStorage.getItem(this._svActiveKey(String(subId))); } catch (e) {}
+      if (id && this.sumver.list.some(function (v) { return v.id === id; })) {
+        this.sumver.selectedId = id;
+      } else {
+        if (id) this._persistActive(subId, null);
+        this._selectLatest();
+      }
+    },
     _loadSumver(subId) {
       subId = String(subId);
       var client = [], trash = [], purged = [];
@@ -2059,7 +2139,7 @@ document.addEventListener("alpine:init", () => {
                       showPanel: false, loaded: subId, _client: client, _purged: purged };
       this._rebuildSumverList();
       this._persistSumver(subId);
-      this._selectLatest();
+      this._restoreActive(subId);
     },
     // One-time import of the old capture-on-view stores into the new model:
     // keep client re-summaries, drop the old db-captured entries (now sourced
@@ -2121,7 +2201,13 @@ document.addEventListener("alpine:init", () => {
       var l = this.sumver.list, id = this.sumver.selectedId;
       return l.find(function (v) { return v.id === id; }) || l[l.length - 1] || null;
     },
-    selectSumver(id) { this.sumver.selectedId = id; this._renderSummarySoon(); },
+    selectSumver(id) {
+      this.sumver.selectedId = id;
+      // Pin the choice so the list card + detail view keep showing it, even if
+      // a newer version is generated later.
+      if (this.currentLecture) this._persistActive(String(this.currentLecture.sub_id), id);
+      this._renderSummarySoon();
+    },
     deleteSumver(id) {
       var v = this.sumver.list.find(function (x) { return x.id === id; });
       if (!v) return;
@@ -2131,7 +2217,11 @@ document.addEventListener("alpine:init", () => {
         this.sumver._client = (this.sumver._client || []).filter(function (c) { return c.id !== id; });
       }
       this._rebuildSumverList();
-      if (this.sumver.selectedId === id) this._selectLatest();
+      if (this.sumver.selectedId === id) {
+        // The pinned version was just trashed: drop the pin and follow latest.
+        this._persistActive(String(this.currentLecture.sub_id), null);
+        this._selectLatest();
+      }
       this._persistSumver(String(this.currentLecture.sub_id));
       this._renderSummarySoon();
       this._toast("已移入回收站（15 天内可恢复）", "success");
@@ -2149,6 +2239,7 @@ document.addEventListener("alpine:init", () => {
       this.sumver._purged = (this.sumver._purged || []).filter(function (p) { return p !== id; });
       this._rebuildSumverList();
       this.sumver.selectedId = id;
+      this._persistActive(String(this.currentLecture.sub_id), id);
       this._persistSumver(String(this.currentLecture.sub_id));
       this._renderSummarySoon();
       this._toast("已恢复该版本", "success");
@@ -2277,7 +2368,9 @@ document.addEventListener("alpine:init", () => {
           && this.sumver.loaded === String(lec.sub_id)) {
         return this.detailSummaryText() || lec.summary || "";
       }
-      return lec && lec.summary ? lec.summary : "";
+      // Any other lecture: honour its pinned version (export / outline stay
+      // consistent with what the list card shows).
+      return this.activeSummary(lec);
     },
     async doResummary() {
       var lec = this.currentLecture;
@@ -2346,6 +2439,7 @@ document.addEventListener("alpine:init", () => {
         this.sumver._client.push(ver);
         this._rebuildSumverList();
         this.sumver.selectedId = ver.id;
+        this._persistActive(subId, ver.id);
         this._persistSumver(subId);
         // A re-summary counts as an update: bump the course's "ago" (persisted,
         // so it survives reloads and floats the course to the top).

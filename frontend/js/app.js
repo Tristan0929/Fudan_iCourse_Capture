@@ -322,6 +322,7 @@ document.addEventListener("alpine:init", () => {
     fp: { open: true, collapsed: false, x: 20, y: 120, w: 280, h: 400 },
     titleMap: {}, titleBusy: {}, titleSha: null,   // AI lecture titles (sub_id -> {title,...})
     _fpBodyScroll: 0,   // remembered outline-panel scroll (restored on return)
+    _coursesScroll: 0,  // remembered course-list scroll (restored on return)
     // Client-side on-demand re-summary (flash) — never overwrites the original;
     // the detail view can toggle between 原版 and the regenerated version.
     resummary: { level: "standard", busy: false, show: false },
@@ -441,9 +442,22 @@ document.addEventListener("alpine:init", () => {
       if (prevView === "lectures" && this.$refs && this.$refs.fpBody) {
         this._fpBodyScroll = this.$refs.fpBody.scrollTop;
       }
+      // Remember the course-list scroll when leaving it (window-scrolled view)
+      // so returning lands exactly where the user opened a course from.
+      if (prevView === "courses") {
+        this._coursesScroll = window.scrollY || window.pageYOffset
+          || (document.querySelector("main") || {}).scrollTop || 0;
+      }
       if (view === "courses") {
         // Only a deliberate "courses" visit refreshes the course list.
         this.courses = this._sortCoursesByStar(ICS.db.getCourses());
+        // Restore the saved scroll after the list re-renders (0 on first load).
+        var _cy = this._coursesScroll || 0;
+        this.$nextTick(function () {
+          window.scrollTo(0, _cy);
+          var _m = document.querySelector("main");
+          if (_m) _m.scrollTop = _cy;
+        });
       }
       else if (view === "lectures" && params.courseId) {
         var sameCourse = this.currentCourse
